@@ -42,6 +42,7 @@ const PATHS = {
   chevron: '<path d="m9 5 7 7-7 7"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   save: '<path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14"/>',
+  open: '<path d="M13.5 4.5h6v6M19.2 4.8 11 13M18 13.8v3.7a2 2 0 0 1-2 2H6.5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h3.7"/>',
   folder: '<path d="M3 7.5A2 2 0 0 1 5 5.5h4l2 2h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
 };
 export const icon = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true">${PATHS[name]}</svg>`;
@@ -65,21 +66,42 @@ export function coverOf(it, nearFrom = 0.8) {
   return { cls: qc.ratio >= nearFrom ? "near" : "low", percent, label };
 }
 
-export const shownOffers = new Map();       // Kennung → Angebot, für Klicks auf eine Karte
-/** Karte mit Foto: Preis, Lage und Größe, Titel des Inserats, Deckung. Mehr steht in den Details. */
+export const shownOffers = new Map();       // Kennung → Angebot, für Klicks auf eine Zeile
+export const names = { sources: {} };       // Portale, füllt app.js
+const signed = (v) => `${v < 0 ? "−" : "+"} ${fmtEur(Math.abs(v))}`;
+const capital = (t) => t[0].toUpperCase() + t.slice(1);
+
+/** Woher die Miete in der Rechnung kommt. */
+const rentKind = (qc) => (qc.rent_basis_kind === "ist" ? (qc.rent_high ? "sehr hoch" : "laut Inserat") : qc.rent_basis_kind ? (qc.rent_estimated_from_neighbour ? "geschätzt" : "Mietspiegel") : "unbekannt");
+
+/** Überschriften der Spalten. Mit sort lässt sich nach Preis und Rechnung sortieren. */
+export function offersHead(sort) {
+  const by = (keys, label, title = "") => { const on = keys.includes(sort); return `<button data-sort="${keys.join(" ")}" class="${on ? "on" : ""} ${sort === "preis_ab" ? "down" : ""}" title="${title || "Danach sortieren"}">${label}</button>`; };
+  const hint = "Miete minus Zins, Tilgung und Rücklage";
+  return `<div class="offers-head"><span></span><span>Wohnung</span>${sort ? by(["preis_auf", "preis_ab"], "Preis") : "<span>Preis</span>"}<span>Kaltmiete</span>${sort ? by(["beste"], "Überschuss im Monat", `${hint}. Danach sortieren`) : `<span title="${hint}">Überschuss im Monat</span>`}<span></span></div>`;
+}
+
+/** Zeile für ein Angebot: Bild, Ort und Titel, Preis, Miete, Ergebnis der Rechnung und die Knöpfe. */
 export function offerHtml(it, nearFrom) {
   shownOffers.set(it.uid, it);
-  const c = coverOf(it, nearFrom), fav = it.user_status === "favorit";
-  const facts = [placeOf(it), it.living_area && `${fmtNum(it.living_area)} m²`, it.rooms && `${fmtNum(it.rooms)} Zimmer`].filter(Boolean).join(" · ");
-  const off = offState(it.status), out = it.status === "aussortiert";
-  const [cls, tag] = off ? ["gone", off[0].toUpperCase() + off.slice(1)] : isNew(it) ? ["", "Neu"] : it.price_dropped && it.previous_price ? ["good", "Preis gesenkt"] : [];
-  return `<article class="offer" data-uid="${esc(it.uid)}" tabindex="0">
-    <div class="offer-photo"><span class="photo">${icon("home")}${realPhoto(it.image_url) ? `<img src="${esc(it.image_url)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}</span>
-      <div class="offer-tools"><button class="tool ${fav ? "on" : ""}" data-act="fav" aria-pressed="${fav}" aria-label="Merken" title="${fav ? "Von der Merkliste nehmen" : "Merken"}">${icon("star")}</button><button class="tool" data-act="hide" aria-label="Verwerfen" title="Verwerfen">${icon("close")}</button></div></div>
-    <div class="offer-top"><b>${fmtEur(it.price)}</b>${it.price_note ? `<small>${esc(it.price_note)}</small>` : ""}${tag ? `<span class="tag ${cls}">${tag}</span>` : ""}</div>
-    <div class="offer-facts">${esc(facts)}</div>
-    <div class="offer-title" title="${esc(it.title || "")}">${esc(it.title || "Ohne Titel")}</div>
-    <div class="offer-cover ${out ? "none" : c.cls}">${esc(out ? it.out_reason : c.label)}</div>
+  const c = coverOf(it, nearFrom), qc = it.quickcheck || {}, fav = it.user_status === "favorit", off = offState(it.status), out = it.status === "aussortiert";
+  const facts = [it.living_area && `${fmtNum(it.living_area)} m²`, it.rooms && `${fmtNum(it.rooms)} Zimmer`, it.rented == null ? "" : it.rented ? "vermietet" : "frei", names.sources[it.source]].filter(Boolean).join(" · ");
+  const tags = [off && ["gone", capital(off)], !off && isNew(it) && ["new", "Neu"], it.price_dropped && it.previous_price && ["good", "Preis gesenkt"], ["kontaktiert", "besichtigt"].includes(it.user_status) && ["", capital(it.user_status)]].filter(Boolean);
+  return `<article class="offer ${out ? "" : c.cls}" data-uid="${esc(it.uid)}" tabindex="0">
+    <span class="photo">${icon("home")}${realPhoto(it.image_url) ? `<img src="${esc(it.image_url)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}</span>
+    <div class="offer-main">
+      <div class="offer-place"><b>${esc(placeOf(it))}</b>${tags.map(([cls, text]) => `<span class="tag ${cls}">${text}</span>`).join("")}</div>
+      <div class="offer-title" title="${esc(it.title || "")}">${esc(it.title || "Ohne Titel")}</div>
+      <div class="offer-facts">${out ? `<span class="why">${esc(it.out_reason)}</span>` : esc(facts)}</div>
+    </div>
+    <div class="offer-num price" data-label="Preis"><b>${fmtEur(it.price)}</b><small>${[it.price_per_sqm && `${fmtEur(it.price_per_sqm)}/m²`, it.price_note].filter(Boolean).map(esc).join(" · ")}</small></div>
+    <div class="offer-num rent" data-label="Kaltmiete"><b>${fmtEur(qc.rent_basis)}</b><small class="${qc.rent_high ? "why" : ""}">${rentKind(qc)}</small></div>
+    <div class="offer-num calc" data-label="Überschuss / Monat"><b>${qc.gap_month == null ? "–" : signed(qc.gap_month)}</b><small>${c.percent == null ? "nicht berechenbar" : `<span>Miete </span>deckt ${c.percent} %`}</small></div>
+    <div class="offer-tools">
+      <button class="icon-btn star ${fav ? "on" : ""}" data-act="fav" aria-pressed="${fav}" aria-label="Merken" title="${fav ? "Von der Merkliste nehmen" : "Merken"}">${icon("star")}</button>
+      <button class="icon-btn" data-act="hide" aria-label="Verwerfen" title="Verwerfen">${icon("close")}</button>
+      <a class="icon-btn out" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer" aria-label="Inserat öffnen" title="Inserat öffnen">${icon("open")}</a>
+    </div>
   </article>`;
 }
 

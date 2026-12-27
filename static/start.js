@@ -1,7 +1,7 @@
 // Startseite „Übersicht“: vier Zahlen, was zu erledigen ist, die besten Angebote, Stand der Anfragen, neueste Unterlagen.
-import { $, esc, count, ago, setHtml, offerHtml, chevron } from "./util.js?v=ef6c3a1de3";
-import { CLOUD, api } from "./cloud.js?v=ef6c3a1de3";
-import { INQ, lastOf, inquirySummary, documentSummary, openErrors, remember, bindDocs, docIcon, kindLabel, showInquiry, useKinds } from "./post.js?v=ef6c3a1de3";
+import { $, esc, count, ago, setHtml, offerHtml, offersHead, chevron } from "./util.js?v=b2495c9ef4";
+import { CLOUD, api } from "./cloud.js?v=b2495c9ef4";
+import { INQ, lastOf, inquirySummary, documentSummary, openErrors, remember, bindDocs, docIcon, kindLabel, showInquiry, useKinds } from "./post.js?v=b2495c9ef4";
 
 const NUMBERS = [["top", ""], ["near", "Knapp dran"], ["new", "Neu seit gestern"], ["dropped", "Preis gesenkt"]];
 export const countsOf = (s) => ({ top: s.top, near: s.near, new: s.new_24h, dropped: s.price_drops });
@@ -38,35 +38,34 @@ function todoList(inq, status) {
 
 function renderTodo(rows) {
   const shown = rows.slice(0, rows.length > 5 ? 4 : 5);
-  setHtml($("#start-todo"), rows.length ? `<div class="calm"><h2>Zu erledigen</h2>${shown.map((r) => `<button class="row" ${r.go}>
+  setHtml($("#start-todo"), rows.length ? `<div class="box"><h2>Zu erledigen</h2>${shown.map((r) => `<button class="row" ${r.go}>
       <i class="dot ${r.tone}"></i><span class="row-main"><span class="row-title">${esc(r.title)}</span><span class="row-sub">${esc(r.sub || "")}</span></span>
       ${r.at ? `<span class="row-side">${ago(r.at)}</span>` : ""}${chevron}</button>`).join("")}
       ${rows.length > shown.length ? `<button class="row" data-go="anfragen"><span class="row-main link">Alle ${rows.length} ansehen</span>${chevron}</button>` : ""}</div>` : "");
 }
 
 // ------------------------------------------------------------------ Beste Angebote
-function renderOffers(data, s, near) {
-  const all = near ? s.near : s.top;
-  setHtml($("#start-offers"), data.items.length ? `<div class="head"><h2>${near ? "Am nächsten dran" : "Beste Angebote"}</h2>${all > data.items.length ? `<button class="more" data-group="${near ? "near" : "top"}">Alle ${all} ansehen</button>` : ""}</div>
-    <div class="offers">${data.items.map((it) => offerHtml(it, s.near_from)).join("")}</div>` : "");
+function renderOffers(data, s) {
+  setHtml($("#start-offers"), data.items.length ? `<div class="head"><h2>Beste Angebote</h2><button class="more" data-group="">Alle ${data.total.toLocaleString("de-DE")} ansehen</button></div>
+    <div class="offers">${offersHead()}${data.items.map((it) => offerHtml(it, s.near_from)).join("")}</div>` : "");
 }
 
 // ------------------------------------------------------------------ Anfragen und Unterlagen
-const calmHead = (title, go, any) => `<div class="calm-head"><h2>${title}</h2>${any ? `<button class="more" data-go="${go}">Alle ansehen</button>` : ""}</div>`;
+const boxHead = (title, go, any) => `<div class="box-head"><h2>${title}</h2>${any ? `<button class="more" data-go="${go}">Alle</button>` : ""}</div>`;
 
 function renderInq(inq) {
-  const last = inq.items.slice().sort((a, b) => (lastOf(a) < lastOf(b) ? 1 : -1)).slice(0, 4);
-  setHtml($("#start-inq"), `${calmHead("Anfragen", "anfragen", last.length)}<p class="calm-text">${esc(inquirySummary(inq.items))}${last.length ? "" : inq.auto ? " Los geht es nach der nächsten täglichen Suche." : " Das automatische Versenden ist aus."}</p>
+  const last = inq.items.slice().sort((a, b) => (lastOf(a) < lastOf(b) ? 1 : -1)).slice(0, 4), ready = inq.bereit?.length || 0;
+  setHtml($("#start-inq"), `${boxHead("Anfragen", "anfragen", last.length)}<p class="box-text">${esc(inquirySummary(inq.items))}${ready ? ` ${count(ready, "Wohnung ist", "Wohnungen sind")} bereit zum Anfragen.` : ""}${last.length ? "" : inq.auto ? " Los geht es nach der nächsten täglichen Suche." : " Das automatische Versenden ist aus."}</p>
     ${last.map((it) => `<button class="row" data-inq="${esc(it.uid)}"><span class="row-main"><span class="row-title">${esc(it.title)}</span>
       <span class="row-sub"><span class="status ${INQ[it.shown_state][1]}">${INQ[it.shown_state][0]}</span></span></span><span class="row-side">${ago(lastOf(it))}</span>${chevron}</button>`).join("")}
-    ${last.length || CLOUD ? "" : '<div><button class="more" data-go="versand">Versand einrichten</button></div>'}`);
+    ${last.length || CLOUD ? "" : `<div><button class="more" data-go="${ready ? "anfragen" : "versand"}">${ready ? "Bereite Anfragen ansehen" : "Versand einrichten"}</button></div>`}`);
 }
 
 function renderDocs(items) {
   const docs = items.flatMap((it) => it.documents.filter((d) => d.kind !== "aussortiert").map((d) => ({ ...d, object: it.title })));
   const last = docs.slice().sort((a, b) => (a.added_at < b.added_at ? 1 : -1)).slice(0, 4);
   remember(docs);
-  setHtml($("#start-docs"), `${calmHead("Unterlagen", "unterlagen", last.length)}<p class="calm-text">${esc(documentSummary(items))}${last.length ? "" : " PDFs aus den Antworten werden hier von selbst einsortiert und auf dem Mac gespeichert."}</p>
+  setHtml($("#start-docs"), `${boxHead("Unterlagen", "unterlagen", last.length)}<p class="box-text">${esc(documentSummary(items))}${last.length ? "" : " PDFs aus den Antworten werden hier von selbst einsortiert und auf dem Mac gespeichert."}</p>
     ${last.map((d) => `<div data-doc="${esc(d.id)}"><button class="row" data-doc-act="open">${docIcon(d.name)}<span class="row-main"><span class="row-title">${esc(d.name)}</span>
       <span class="row-sub">${esc(kindLabel(d.kind))} · ${esc(d.object)}</span></span><span class="row-side">${ago(d.added_at)}</span></button></div>`).join("")}`);
 }
@@ -74,17 +73,10 @@ function renderDocs(items) {
 /** Lädt alles für die Übersicht. Rückgabe: wer gerade davor sitzt. */
 export async function loadStart(stats, status) {
   renderNumbers(stats);
-  let near = false;
-  const best = async () => {
-    const top = await api("/api/listings?only_top=true&limit=3&sort=beste");
-    if (top.items.length) return top;
-    near = true;
-    return api("/api/listings?only_near=true&limit=3&sort=beste");
-  };
-  const [offers, inq, docs] = await Promise.all([best(), api("/api/inquiries"), api("/api/documents")]);
+  const [offers, inq, docs] = await Promise.all([api("/api/listings?limit=6&sort=beste"), api("/api/inquiries"), api("/api/documents")]);
   useKinds(docs.arten);
   renderTodo(todoList(inq, status));
-  renderOffers(offers, stats, near);
+  renderOffers(offers, stats);
   renderInq(inq);
   renderDocs(docs.items);
   return inq.ich;
@@ -95,7 +87,7 @@ export function initStart({ showGroup, reload }) {
   bindDocs(box, reload);
   box.addEventListener("click", (e) => {
     const group = e.target.closest("[data-group]")?.dataset.group, inq = e.target.closest("[data-inq]")?.dataset.inq;
-    if (group) showGroup(group);
+    if (group != null) showGroup(group);
     else if (inq) showInquiry(inq);
   });
 }

@@ -1,6 +1,6 @@
 // E-Mails und Unterlagen: Seiten „Anfragen“ und „Unterlagen“, Dateiansicht, Unterlagen im Angebot.
-import { $, $$, esc, fmtEur, fmtNum, fmtDay, fmtSize, fmtWhen, ago, count, icon, setHtml, toast, randomId, wakeHelper, offState } from "./util.js?v=ef6c3a1de3";
-import { CLOUD, api, macState, uploadFile, fileUrl } from "./cloud.js?v=ef6c3a1de3";
+import { $, $$, esc, fmtEur, fmtNum, fmtDay, fmtSize, fmtWhen, ago, count, icon, setHtml, toast, randomId, wakeHelper, offState, names, chevron } from "./util.js?v=b2495c9ef4";
+import { CLOUD, api, macState, uploadFile, fileUrl } from "./cloud.js?v=b2495c9ef4";
 
 let app = {};           // Funktionen aus app.js: openDrawer, closeDrawer, refreshStats, setView, setSub
 const later = () => (CLOUD ? (macState().on ? "Wird in den nächsten Minuten übernommen" : "Wird übernommen, sobald der Mac wieder an ist") : "Gespeichert");
@@ -211,7 +211,7 @@ function askHtml(it) {
       : ["Hier bist du dran.", it.form_note || "", again + button("gesendet", "Ist gesendet") + back],
     fehler: ["Die Anfrage ging nicht raus.", it.form_note || "", again + button("gesendet", "Habe ich selbst gesendet") + back],
   }[s] || ["", "", ""];
-  return title ? `<div class="ask"><h3>${title}</h3><p>${esc(text)}</p>${buttons ? `<div class="actions wrap">${buttons}</div>` : ""}</div>` : "";
+  return title ? `<div class="ask"><h3>${title.replace(/\.$/, "")}</h3><p>${esc(text)}</p>${buttons ? `<div class="actions wrap">${buttons}</div>` : ""}</div>` : "";
 }
 
 const composerHtml = (it) => (it.reply_address ? `<div class="composer"><label for="reply-text">Antwort an <b>${esc(it.reply_address)}</b></label>
@@ -240,6 +240,17 @@ function detailHtml(it) {
     ${inq.tab === "docs" ? docsHtml(it.uid, it.documents) : `${askHtml(it)}<div class="mails">${mails.map((m) => mailHtml(m, it)).join("")}</div>${composerHtml(it)}`}`;
 }
 
+/** Nur am Mac: Wohnungen, die sich rechnen und noch nicht angefragt sind. Ein Klick zeigt Text und Empfänger. */
+function readyHtml() {
+  const rows = inq.bereit || [], way = (r) => (r.email ? `per E-Mail an ${r.email}` : r.weg === "aus" ? "keine E-Mail-Adresse bekannt" : `über das Kontaktformular von ${names.sources[r.source] || r.source}`);
+  if (!rows.length) return "";
+  const forms = rows.filter((r) => !r.email && r.weg !== "aus");
+  const need = [...(forms.length && !inq.helfer?.eingerichtet ? ["der Helfer in Chrome"] : []), ...new Set(forms.flatMap((r) => r.fehlt))];
+  return `<div class="box ready"><div class="box-head"><h2>Bereit zum Anfragen</h2><button class="more" data-go="versand">${inq.auto ? "Automatisch: an" : "Automatisch: aus"}</button></div>
+    <p class="box-text">${count(rows.length, "Wohnung rechnet", "Wohnungen rechnen")} sich und ${rows.length === 1 ? "ist" : "sind"} noch nicht angefragt.${inq.auto ? " Das passiert nach der nächsten täglichen Suche." : ""}${need.length ? ` Für die Kontaktformulare fehlt noch: ${esc(need.join(", "))}. <button class="link" data-go="versand">Einrichten</button>` : ""}</p>
+    ${rows.map((r) => `<button class="row" data-ready="${esc(r.uid)}"><span class="row-main"><span class="row-title">${esc(r.title)}</span><span class="row-sub wrap">${esc([r.city, r.price && fmtEur(r.price), way(r)].filter(Boolean).join(" · "))}</span></span><span class="row-side link">Anfrage ansehen</span>${chevron}</button>`).join("")}</div>`;
+}
+
 const HOW = [["Anschreiben", "ImmoRadar bittet die Anbieter der passenden Wohnungen um alle Unterlagen, per E-Mail oder über das Kontaktformular."],
   ["Antworten", "Antworten erscheinen hier von selbst. Ihr könnt beide direkt zurückschreiben."],
   ["Unterlagen", "PDFs werden nach Art sortiert, auf dem Mac gespeichert und sind für euch beide online sichtbar."]];
@@ -251,13 +262,14 @@ function renderInquiries() {
   setHtml($("#inq-filter"), filters.map(([k, l]) => `<button class="pill ${inq.filter === k ? "on" : ""}" data-filter="${k}" aria-pressed="${inq.filter === k}">${l}<small>${n(k)}</small></button>`).join(""));
   app.setSub("anfragen", inquirySummary(inq.items));
   setHtml($("#inq-errors"), openErrors(inq.fehler).map((f) => `<div class="notice err"><span><b>Nicht ausgeführt${f.person ? ` (${esc(f.person)}, ${ago(f.at)})` : ""}:</b> ${esc(f.note)}${f.title ? ` – ${esc(f.title)}` : ""}</span><button class="btn small" data-hide="${esc(f.id)}">Verstanden</button></div>`).join(""));
+  setHtml($("#inq-ready"), readyHtml());
   const items = inq.items.filter((i) => inq.filter === "alle" || i.shown_state === inq.filter).sort((a, b) => (lastOf(a) < lastOf(b) ? 1 : -1));
   $("#post").classList.toggle("none", !items.length);
   if (!items.some((i) => i.uid === inq.open)) inq.open = null;
   if (!inq.open && items.length && !items[0].unseen && matchMedia("(min-width: 1001px)").matches) inq.open = items[0].uid;
   $("#inq-list").innerHTML = items.length ? items.map(rowHtml).join("") : inq.items.length
     ? '<div class="empty"><h3>Nichts in dieser Auswahl</h3></div>'
-    : `<div class="how"><h2>So läuft es ab.</h2><p>${inq.auto ? "Nach der nächsten täglichen Suche stehen hier die ersten Objekte." : "Das automatische Versenden ist noch aus."}</p>
+    : `<div class="how"><h2>So läuft es ab</h2><p>${inq.auto ? "Nach der nächsten täglichen Suche stehen hier die ersten Objekte." : "Das automatische Versenden ist noch aus."}</p>
       <ol>${HOW.map(([title, text]) => `<li><b>${title}</b><span>${text}</span></li>`).join("")}</ol></div>`;
   renderDetail();
 }
@@ -419,6 +431,13 @@ export function initPost(functions) {
     if (e.target.id === "reply-text" && !inq.drafts.has(inq.open)) setTimeout(() => e.target.setSelectionRange(12, 12));      // Zeile nach „Guten Tag,“
   });
   bindDocs(box, () => { loadInquiries(); app.refreshStats(); });
+  $("#inq-ready").addEventListener("click", async (e) => {
+    const uid = e.target.closest("[data-ready]")?.dataset.ready;
+    if (!uid) return;
+    await app.openDrawer(uid, inq.bereit.map((r) => r.uid));
+    $("#inquiry [data-look]")?.click();
+    $("#inquiry")?.scrollIntoView({ block: "nearest" });
+  });
   $("#inq-check").addEventListener("click", async (e) => {
     const btn = e.currentTarget;
     btn.disabled = true; btn.textContent = "Prüfe Postfach …";

@@ -16,7 +16,7 @@
   <link rel="manifest" href="static/manifest.webmanifest">
   <link rel="apple-touch-icon" href="static/icon-180.png">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230e7a6b'/%3E%3Cpath d='M8 17l8-7 8 7v7a1 1 0 0 1-1 1h-4v-5h-6v5H9a1 1 0 0 1-1-1z' fill='white'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="static/styles.css?v=ef6c3a1de3">
+  <link rel="stylesheet" href="static/styles.css?v=b2495c9ef4">
 </head>
 <body>
   <header class="bar">
@@ -36,11 +36,11 @@
 
   <main class="main">
     <header class="hero">
-      <h1><span id="page-title">Übersicht.</span> <span class="soft" id="page-sub"></span></h1>
+      <h1><span id="page-title">Übersicht</span> <span class="soft" id="page-sub"></span></h1>
       <div class="hero-side">
-        <button class="more" id="inq-check" data-for="anfragen" hidden>Antworten prüfen</button>
-        <button class="more" id="doc-folder" data-for="unterlagen" hidden>Im Finder öffnen</button>
-        <button class="more" id="btn-run" data-for="uebersicht angebote quellen">Jetzt suchen</button>
+        <button class="btn" id="inq-check" data-for="anfragen" hidden>Antworten prüfen</button>
+        <button class="btn" id="doc-folder" data-for="unterlagen" hidden>Im Finder öffnen</button>
+        <button class="btn" id="btn-run" data-for="uebersicht angebote quellen">Jetzt suchen</button>
       </div>
     </header>
     <nav class="pills" id="set-tabs" aria-label="Einstellungen" hidden>
@@ -52,11 +52,15 @@
 
     <section id="view-uebersicht" class="view">
       <div class="numbers" id="start-numbers"><div class="number wait"></div><div class="number wait"></div><div class="number wait"></div><div class="number wait"></div></div>
-      <div id="start-todo"></div>
-      <div id="start-offers"><div class="head"><h2>Beste Angebote</h2></div><div class="offers"><div class="offer wait"></div><div class="offer wait"></div><div class="offer wait"></div></div></div>
-      <div class="two">
-        <div class="calm" id="start-inq"></div>
-        <div class="calm" id="start-docs"></div>
+      <div class="start">
+        <div class="start-main">
+          <div id="start-todo"></div>
+          <div id="start-offers"><div class="head"><h2>Beste Angebote</h2></div><div class="offers"><div class="offer wait"></div><div class="offer wait"></div><div class="offer wait"></div></div></div>
+        </div>
+        <div class="start-side">
+          <div class="box" id="start-inq"></div>
+          <div class="box" id="start-docs"></div>
+        </div>
       </div>
     </section>
 
@@ -68,27 +72,26 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.3-4.3"/></svg>
             <input id="f-q" type="search" placeholder="Ort oder Stichwort" aria-label="Suchen" autocomplete="off">
           </label>
+          <!-- Auf breiten Bildschirmen stehen die Felder immer da, auf schmalen hinter diesem Knopf -->
           <button class="btn" id="f-toggle" aria-expanded="false" aria-controls="f-more">Filter<b id="f-count" hidden></b></button>
+          <div class="filter-more" id="f-more">
+            <label class="field"><span>Preis bis</span><input id="f-pmax" type="number" inputmode="numeric" min="0" step="10000" placeholder="egal"><em>€</em></label>
+            <label class="field"><span>Fläche ab</span><input id="f-amin" type="number" inputmode="numeric" min="0" step="5" placeholder="egal"><em>m²</em></label>
+            <label class="field"><span>Vermietet</span><select id="f-rented"><option value="">egal</option><option value="true">ja</option><option value="false">nein</option></select></label>
+            <label class="field"><span>Portal</span><select id="f-source"><option value="">alle</option></select></label>
+            <label class="field" id="f-type-label"><span>Objektart</span><select id="f-type"><option value="">alle</option></select></label>
+          </div>
+          <label class="field sort"><span>Sortieren</span><select id="f-sort">
+            <option value="beste">Beste Rechnung</option>
+            <option value="neu">Neueste</option>
+            <option value="preis_auf">Niedrigster Preis</option>
+            <option value="preis_ab">Höchster Preis</option>
+            <option value="qm_preis">Günstigster m²-Preis</option>
+            <option value="rendite">Höchste Rendite</option>
+            <option value="score">Meiste Punkte</option>
+          </select></label>
         </div>
-        <div class="filter-more" id="f-more" hidden>
-          <label id="f-type-label"><span>Objektart</span><select id="f-type"><option value="">Alle</option></select></label>
-          <label><span>Portal</span><select id="f-source"><option value="">Alle</option></select></label>
-          <label><span>Kaufpreis bis</span><input id="f-pmax" type="number" inputmode="numeric" min="0" step="10000" placeholder="beliebig"></label>
-          <label><span>Wohnfläche ab</span><input id="f-amin" type="number" inputmode="numeric" min="0" step="5" placeholder="beliebig"></label>
-          <button class="link" id="f-reset">Zurücksetzen</button>
-        </div>
-      </div>
-      <div class="list-head">
-        <span id="result-meta"></span>
-        <select id="f-sort" class="plain" aria-label="Sortierung">
-          <option value="beste">Beste zuerst</option>
-          <option value="neu">Neueste zuerst</option>
-          <option value="qm_preis">Günstigster €/m²</option>
-          <option value="preis_auf">Niedrigster Preis</option>
-          <option value="preis_ab">Höchster Preis</option>
-          <option value="rendite">Höchste Rendite</option>
-          <option value="score">Meiste Punkte</option>
-        </select>
+        <div class="list-head" hidden><b id="result-meta"></b><button class="link" id="f-reset">Filter zurücksetzen</button></div>
       </div>
       <div class="offers" id="list"></div>
       <div class="list-foot"><button class="btn" id="btn-more" hidden>Mehr anzeigen</button></div>
@@ -97,6 +100,7 @@
     <section id="view-anfragen" class="view" hidden>
       <div class="pills" id="inq-filter" role="group" aria-label="Auswahl"></div>
       <div id="inq-errors"></div>
+      <div id="inq-ready"></div>
       <div class="post" id="post">
         <div class="post-list" id="inq-list"></div>
         <div class="post-detail" id="inq-detail"></div>
@@ -171,6 +175,6 @@
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="static/app.js?v=ef6c3a1de3"></script>
+  <script type="module" src="static/app.js?v=b2495c9ef4"></script>
 </body>
 </html>

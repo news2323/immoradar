@@ -3,7 +3,7 @@
 //   online   verschlüsselte Dateien aus dem privaten Daten-Repo auf GitHub. Entschlüsselt wird erst hier im Browser.
 // Änderungen im Online-Dashboard werden als verschlüsselte Dateien unter aktionen/ abgelegt; der Mac führt sie aus
 // (jede Minute, solange er an ist). Bis dahin zeigt das Dashboard sie schon als „ausstehend“ an.
-import { esc, randomId } from "./util.js?v=ef6c3a1de3";
+import { esc, randomId } from "./util.js?v=b2495c9ef4";
 
 export const CLOUD = document.documentElement.hasAttribute("data-online");
 export const MAX_FILE = 60 * 1024 * 1024;
@@ -303,6 +303,7 @@ function listListings(p) {
     if (ptype && it.property_type !== ptype) return false;
     if (priceMax != null && !(it.price != null && it.price <= priceMax)) return false;
     if (areaMin != null && !(it.living_area != null && it.living_area >= areaMin)) return false;
+    if (p.get("rented") && it.rented !== (p.get("rented") === "true")) return false;
     return groups.every((g) => GROUPS[g](it));
   });
   rows.sort(SORTS[p.get("sort")] || SORTS.beste);

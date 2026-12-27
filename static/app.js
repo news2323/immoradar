@@ -1,14 +1,14 @@
 // ImmoRadar Dashboard – ohne Build-Schritt, reines ES-Modul.
 // Derselbe Code läuft am Mac und online; woher die Daten kommen, regelt cloud.js.
-import { $, $$, esc, fmtEur, fmtNum, pct, count, ago, fmtDate, fmtWhen, icon, setHtml, toast, placeOf, realPhoto, keyword, coverOf, isNew, offState, offerHtml, shownOffers } from "./util.js?v=ef6c3a1de3";
-import { CLOUD, api, refresh, macState, person, logout, NeedLogin, showLogin } from "./cloud.js?v=ef6c3a1de3";
-import { initPost, loadInquiries, loadDocuments, drawerDocs, closeViewer, isWriting } from "./post.js?v=ef6c3a1de3";
-import { initStart, loadStart, renderNumbers, countsOf, topLabel, troubleOf } from "./start.js?v=ef6c3a1de3";
+import { $, $$, esc, fmtEur, fmtNum, pct, count, ago, fmtDate, fmtWhen, icon, setHtml, toast, placeOf, realPhoto, keyword, coverOf, isNew, offState, offerHtml, offersHead, shownOffers, names } from "./util.js?v=b2495c9ef4";
+import { CLOUD, api, refresh, macState, person, logout, NeedLogin, showLogin } from "./cloud.js?v=b2495c9ef4";
+import { initPost, loadInquiries, loadDocuments, drawerDocs, closeViewer, isWriting } from "./post.js?v=b2495c9ef4";
+import { initStart, loadStart, renderNumbers, countsOf, topLabel, troubleOf } from "./start.js?v=b2495c9ef4";
 
 let online = null, send = null;         // Seiten „Online-Zugang“ und „Anfragen versenden“, gibt es nur am Mac
 let first = null;                       // die ersten Zahlen; bis sie da sind, stehen Platzhalter auf der Seite
 
-const NO_FILTERS = { q: "", group: "", property_type: "", source: "", price_max: "", area_min: "" };
+const NO_FILTERS = { q: "", group: "", property_type: "", source: "", rented: "", price_max: "", area_min: "" };
 const state = {
   view: "",
   config: null,
@@ -17,10 +17,11 @@ const state = {
   items: [],
   total: 0,
   offset: 0,
-  pageSize: 30,
+  pageSize: 40,
   filters: { ...NO_FILTERS, sort: "beste" },
   wasRunning: false,
-  subs: {},                             // graue Fortsetzung der Überschrift je Seite
+  subs: {},                             // graue Zeile neben der Überschrift je Seite
+  trail: [],                            // Angebote, durch die man in den Details blättern kann
 };
 
 const STATUS_NAMES = { neu: "Neu", favorit: "Gemerkt", kontaktiert: "Kontaktiert", besichtigt: "Besichtigt", verworfen: "Verworfen" };
@@ -32,14 +33,14 @@ const remembered = { get: (k) => { try { return localStorage.getItem(k); } catch
 // ------------------------------------------------------------------- Seiten
 const VIEWS = {
   uebersicht: { section: "uebersicht" },
-  angebote: { title: "Angebote.", section: "angebote" },
-  favoriten: { title: "Merkliste.", section: "angebote" },
-  anfragen: { title: "Anfragen.", section: "anfragen" },
-  unterlagen: { title: "Unterlagen.", section: "unterlagen" },
-  bewertung: { title: "Einstellungen.", section: "bewertung", set: true, sub: CLOUD ? "Ändern lassen sie sich am Mac." : "" },
-  quellen: { title: "Einstellungen.", section: "quellen", set: true },
-  versand: { title: "Einstellungen.", section: "versand", set: true, local: true },
-  online: { title: "Einstellungen.", section: "online", set: true, local: true },
+  angebote: { title: "Angebote", section: "angebote" },
+  favoriten: { title: "Merkliste", section: "angebote" },
+  anfragen: { title: "Anfragen", section: "anfragen" },
+  unterlagen: { title: "Unterlagen", section: "unterlagen" },
+  bewertung: { title: "Einstellungen", section: "bewertung", set: true, sub: CLOUD ? "Ändern lassen sie sich am Mac" : "" },
+  quellen: { title: "Einstellungen", section: "quellen", set: true },
+  versand: { title: "Einstellungen", section: "versand", set: true, local: true },
+  online: { title: "Einstellungen", section: "online", set: true, local: true },
 };
 const usable = (view) => !!VIEWS[view] && !(CLOUD && VIEWS[view].local);
 
@@ -51,16 +52,15 @@ function problem(e) {
 
 const hello = () => { const h = new Date().getHours(); return h < 4 || h >= 18 ? "Guten Abend" : h < 11 ? "Guten Morgen" : "Guten Tag"; };
 
-/** Überschrift: schwarz die Seite, grau dahinter in einem Satz, was es dort gerade gibt. */
+/** Überschrift: schwarz die Seite, grau daneben kurz, was es dort gerade gibt. */
 function setSub(view, text) {
   state.subs[view] = text;
   if (state.view === view) showTitle();
 }
 function showTitle() {
   const v = VIEWS[state.view], me = CLOUD ? person() : remembered.get("immo_ich");
-  $("h1").classList.toggle("lines", !v.title);
-  $("#page-title").textContent = v.title || `${hello()}${me ? `, ${me}` : ""}.`;
-  $("#page-sub").textContent = state.subs[state.view] ?? v.sub ?? "";
+  $("#page-title").textContent = v.title || `${hello()}${me ? `, ${me}` : ""}`;
+  $("#page-sub").textContent = (state.subs[state.view] ?? v.sub ?? "").replace(/\.$/, "");
 }
 
 function setView(view) {
@@ -122,7 +122,7 @@ function renderGroups() {
   const n = countsOf(s);
   const groups = [["", "Alle", s.active], ["top", topLabel(s), n.top], ["near", "Knapp dran", n.near], ["new", "Neu", n.new], ["dropped", "Preis gesenkt", n.dropped]];
   if (!CLOUD && s.out) groups.push(["out", "Aussortiert", s.out]);
-  setHtml($("#f-group"), groups.map(([key, label, k]) => `<button class="pill ${state.filters.group === key ? "on" : ""}" data-group="${key}" aria-pressed="${state.filters.group === key}">${label}<small>${(k ?? 0).toLocaleString("de-DE")}</small></button>`).join(""));
+  setHtml($("#f-group"), groups.map(([key, label, k]) => `<button class="pill ${state.filters.group === key ? "on" : ""} ${key === "out" ? "apart" : ""}" data-group="${key}" aria-pressed="${state.filters.group === key}">${label}<small>${(k ?? 0).toLocaleString("de-DE")}</small></button>`).join(""));
 }
 
 /** Von der Übersicht: genau die Angebote zeigen, die die Zahl dort meint. */
@@ -133,6 +133,7 @@ function showGroup(group) {
 }
 
 // --------------------------------------------------------------------- Liste
+const MORE = ["property_type", "source", "rented", "price_max", "area_min"];       // Felder neben der Suche
 function listingQuery() {
   const f = state.filters, p = new URLSearchParams({ sort: f.sort, limit: state.pageSize, offset: state.offset });
   if (state.view === "favoriten") {        // Gemerktes bleibt sichtbar, auch wenn es offline geht
@@ -140,7 +141,7 @@ function listingQuery() {
     p.set("include_inactive", "true");
     return p;
   }
-  for (const key of ["q", "property_type", "source", "price_max", "area_min"]) if (f[key]) p.set(key, f[key]);
+  for (const key of ["q", ...MORE]) if (f[key]) p.set(key, f[key]);
   if (f.group) p.set(`only_${f.group}`, "true");
   return p;
 }
@@ -150,7 +151,7 @@ async function loadListings(reset = false) {
   const run = ++listRun;
   if (reset) {
     state.offset = 0;
-    $("#list").innerHTML = '<div class="offer wait"></div>'.repeat(6);
+    $("#list").innerHTML = '<div class="offer wait"></div>'.repeat(8);
   }
   try {
     const data = await api(`/api/listings?${listingQuery()}`);
@@ -164,14 +165,15 @@ async function loadListings(reset = false) {
 }
 
 function renderList() {
-  const list = $("#list"), f = state.filters, more = ["property_type", "source", "price_max", "area_min"].filter((k) => f[k]).length;
-  $("#result-meta").textContent = state.view === "angebote" && (more || f.q) ? count(state.total, "Treffer", "Treffer") : "";
+  const list = $("#list"), f = state.filters, more = MORE.filter((k) => f[k]).length;
+  $("#result-meta").textContent = `${count(state.total, "Wohnung passt", "Wohnungen passen")} dazu`;
   $("#f-count").hidden = !more;
   $("#f-count").textContent = more || "";
-  $("#f-reset").hidden = !more;
+  $$(".filter-more .field").forEach((el) => el.classList.toggle("set", !!$("input, select", el).value));
+  $("#f-sort").value = f.sort;
   $("#btn-more").hidden = state.items.length >= state.total;
-  $(".list-head").hidden = !state.items.length;
-  if (state.items.length) { list.innerHTML = state.items.map((it) => offerHtml(it, nearFrom())).join(""); return; }
+  $(".list-head").hidden = !state.items.length || (!more && !f.q);
+  if (state.items.length) { list.innerHTML = offersHead(f.sort) + state.items.map((it) => offerHtml(it, nearFrom())).join(""); return; }
   list.innerHTML = state.view === "favoriten" ? `<div class="empty"><h3>Noch nichts gemerkt</h3>Tippe bei einem Angebot auf den Stern, dann steht es hier.</div>`
     : state.status?.running && !state.stats?.active ? `<div class="empty"><h3>Suche läuft …</h3>Die ersten Angebote erscheinen in wenigen Minuten.</div>`
     : `<div class="empty"><h3>Nichts gefunden</h3>Mit dieser Auswahl gibt es gerade kein Angebot.<br><button class="btn" data-reset>Alle Angebote zeigen</button></div>`;
@@ -209,21 +211,47 @@ async function setUserStatus(uid, status, silent = false) {
 
 /** Karte nach einer Änderung neu zeichnen oder aus der Liste nehmen. */
 function updateCard(uid) {
-  const it = shownOffers.get(uid), cards = $$(`.offer[data-uid="${CSS.escape(uid)}"]`);
+  const it = shownOffers.get(uid), cards = $$(`.view:not([hidden]) .offer[data-uid="${CSS.escape(uid)}"]`);
   if (!it || !cards.length) return;
   const gone = state.view === "favoriten" ? it.user_status !== "favorit" : it.user_status === "verworfen";
   if (!gone) { cards.forEach((c) => { c.outerHTML = offerHtml(it, nearFrom()); }); return; }
   if (state.view === "uebersicht") { showStart().catch(problem); return; }
   state.items = state.items.filter((x) => x.uid !== uid);
   state.total -= 1;
-  if (state.items.length) cards.forEach((c) => c.remove()); else renderList();
+  if (!state.items.length) { renderList(); return; }
+  cards.forEach((c) => c.remove());
+  $("#result-meta").textContent = `${count(state.total, "Wohnung passt", "Wohnungen passen")} dazu`;
 }
 
 // ------------------------------------------------------------------- Details
 const closeButton = `<button class="sheet-close" id="drawer-close" aria-label="Schließen">${icon("close")}</button>`;
 let backTo = null;       // Element, das vor dem Öffnen den Fokus hatte
-async function openDrawer(uid) {
+const visibleOffers = () => $$(".view:not([hidden]) .offer[data-uid]").map((el) => el.dataset.uid);
+
+/** Zum Angebot davor oder danach blättern, ohne die Details zu schließen. */
+async function step(by) {
+  const at = state.trail.indexOf(state.open) + by;
+  if (at < 0 || !state.trail.length) return;
+  if (at >= state.trail.length) {
+    if (VIEWS[state.view].section !== "angebote" || state.items.length >= state.total) return;
+    state.offset += state.pageSize;
+    await loadListings(false);
+    state.trail.push(...visibleOffers().filter((uid) => !state.trail.includes(uid)));
+    if (at >= state.trail.length) return;
+  }
+  openDrawer(state.trail[at], state.trail);
+}
+
+function stepsHtml(uid) {
+  const at = state.trail.indexOf(uid), all = VIEWS[state.view].section === "angebote" ? Math.max(state.total, state.trail.length) : state.trail.length;
+  if (at < 0 || all < 2) return "";
+  return `<span class="steps"><button class="icon-btn prev" data-step="-1" title="Voriges Angebot (Pfeil links)" aria-label="Voriges Angebot" ${at ? "" : "disabled"}>${icon("chevron")}</button><small>${at + 1} von ${all.toLocaleString("de-DE")}</small><button class="icon-btn" data-step="1" title="Nächstes Angebot (Pfeil rechts)" aria-label="Nächstes Angebot" ${at + 1 < all ? "" : "disabled"}>${icon("chevron")}</button></span>`;
+}
+
+async function openDrawer(uid, trail = visibleOffers()) {
   const drawer = $("#drawer");
+  state.trail = trail.includes(uid) ? trail : [];
+  state.open = uid;
   if (!drawer.classList.contains("open")) backTo = document.activeElement;
   drawer.innerHTML = '<div class="sheet-head"></div><div class="sheet-body"><div class="skeleton tall"></div><div class="skeleton"></div></div>';
   drawer.classList.add("open");
@@ -232,17 +260,20 @@ async function openDrawer(uid) {
   document.documentElement.style.overflow = "hidden";       // die Seite dahinter bleibt stehen
   try {
     const it = await api(`/api/listings/${encodeURIComponent(uid)}/detail`);
+    if (state.open !== uid) return;       // inzwischen weitergeblättert
     drawer.innerHTML = drawerHtml(it);
     drawer.scrollTop = 0;
     bindDrawer(it);
     $("#drawer-close").focus({ preventScroll: true });
   } catch (e) {
+    if (state.open !== uid) return;
     drawer.innerHTML = `<div class="sheet-head"><span></span>${closeButton}</div><div class="sheet-body"><div class="empty"><h3>Konnte nicht laden</h3>${esc(e.message)}</div></div>`;
     $("#drawer-close").onclick = closeDrawer;
   }
 }
 
 function closeDrawer() {
+  state.open = null;
   $("#drawer").classList.remove("open");
   $("#drawer").setAttribute("aria-hidden", "true");
   $("#drawer-backdrop").hidden = true;
@@ -276,10 +307,11 @@ function checkPanel(it) {
   const kind = qc.rent_basis_kind === "ist" ? "Kaltmiete laut Inserat" : qc.rent_estimated_from_neighbour ? "Kaltmiete, geschätzt" : "Kaltmiete laut Mietspiegel";
   const max = Math.max(qc.rent_net || 0, qc.cost_month || 0) || 1;
   const mentioned = (qc.warnings || []).map(keyword);
+  const over = qc.rent_actual && qc.rent_market ? Math.round((qc.rent_actual / qc.rent_market - 1) * 100) : null;
   const bar = (label, v, cls) => `<div class="compare ${cls}"><span>${label}</span><b>${month(v)}</b><i><i style="width:${Math.max(1, Math.round((v / max) * 100))}%"></i></i></div>`;
   const notes = [
     qc.rent_market ? `Vergleichsmiete ${fmtNum(qc.rent_market_sqm)} €/m² = ${fmtEur(qc.rent_market)} im Monat (${qc.rent_source_url ? `<a href="${esc(qc.rent_source_url)}" target="_blank" rel="noopener">${esc(qc.rent_source)}</a>` : esc(qc.rent_source || "")}, Baujahr ${qc.rent_year}${qc.rent_year_assumed ? " angenommen, steht nicht im Inserat" : ""}).` : "Für diesen Ort liegt keine Vergleichsmiete vor.",
-    qc.rent_actual && qc.rent_potential != null ? `Die Miete liegt ${Math.abs(Math.round(qc.rent_potential * 100))} % ${qc.rent_potential >= 0 ? "unter" : "über"} dem Mietspiegel.` : "",
+    over == null ? "" : `Die Miete liegt ${Math.abs(over)} % ${over > 0 ? "über" : "unter"} dem Mietspiegel.`,
     qc.rented && qc.rent_basis_kind !== "ist" ? "Laut Inserat vermietet, die Miete steht aber nicht drin. Beim Anbieter erfragen." : "",
     qc.hausgeld ? `Hausgeld laut Inserat: ${month(qc.hausgeld)}` : "",
   ].filter(Boolean);
@@ -289,7 +321,7 @@ function checkPanel(it) {
     ${qc.rent_net != null ? bar("Miete nach Ausfallwagnis", qc.rent_net, `rent ${c.cls}`) + bar("Kosten", qc.cost_month, "") : ""}
     ${qc.rent_note ? `<p class="caution"><b>Vor dem Kauf prüfen:</b> ${esc(qc.rent_note)}.</p>` : ""}
     ${mentioned.length ? `<p class="caution"><b>Im Inserat erwähnt:</b> ${esc(mentioned.join(", "))}</p>` : ""}
-    <details class="fold" data-fold="rechnung" ${remembered.get("immo_rechnung") === "1" ? "open" : ""}><summary>So wird gerechnet${icon("chevron")}</summary>
+    <details class="fold" data-fold="rechnung" ${remembered.get("immo_rechnung") === "0" ? "" : "open"}><summary>So wird gerechnet${icon("chevron")}</summary>
       ${lineHtml(`Kaufpreis − ${Math.round(p.verhandlung * 100)} % Verhandlung`, fmtEur(qc.price_negotiated))}
       ${p.zins != null ? lineHtml(`Zins ${share(p.zins)} im Jahr`, month(qc.zins_month)) : ""}
       ${p.tilgung != null ? lineHtml(`Tilgung ${share(p.tilgung)} im Jahr`, month(qc.tilgung_month)) : ""}
@@ -309,11 +341,8 @@ function factsPanel(it) {
   const market = it.price_per_sqm && it.market_price_sqm ? Math.round((it.price_per_sqm / it.market_price_sqm - 1) * 100) : null;
   const facts = [
     ["Objektart", typeLabel(it.property_type)],
-    ["Baujahr", it.year_built],
     ["Grundstück", it.plot_area && `${fmtNum(it.plot_area)} m²`],
     ["Vermietet", it.rented == null ? "" : it.rented ? "ja" : "nein"],
-    ["Miete laut Inserat", it.rent_monthly && `${fmtEur(it.rent_monthly)} / Mon.`],
-    ["Hausgeld", it.hausgeld && `${fmtEur(it.hausgeld)} / Mon.`],
     ["Energieklasse", it.energy_class],
     ["Vergleichspreis", it.market_price_sqm && `${fmtEur(it.market_price_sqm)}/m²${market == null ? "" : ` (${market > 0 ? "+" : "−"}${Math.abs(market)} %)`}`],
     ["Anbieter", it.seller_type && `${it.seller_type[0].toUpperCase()}${it.seller_type.slice(1)}`],
@@ -321,12 +350,12 @@ function factsPanel(it) {
     ["Lage", it.near_label],
     ["Erfasst", fmtWhen(it.first_seen)],
   ].filter(([, v]) => v);
-  return `<section class="panel"><h3>Angaben</h3><div class="facts">${facts.map(([k, v]) => lineHtml(esc(k), esc(v))).join("")}</div></section>`;
+  return `<section class="panel late"><h3>Angaben</h3><div class="facts">${facts.map(([k, v]) => lineHtml(esc(k), esc(v))).join("")}</div></section>`;
 }
 
 function scorePanel(it) {
   const rows = (it.score_breakdown || []).map((c) => lineHtml(`${esc(c.label)}<small>${esc(c.detail || "")}</small>`, c.points == null ? "keine Daten" : `${fmtNum(c.points)} von ${fmtNum(c.weight)}`)).join("");
-  return rows ? `<section class="panel"><details class="fold"><summary><span>Deal-Score: ${it.score == null ? "–" : Math.round(it.score)} von 100 Punkten</span>${icon("chevron")}</summary>${rows}</details></section>` : "";
+  return rows ? `<section class="panel late"><details class="fold"><summary><span>Deal-Score: ${it.score == null ? "–" : Math.round(it.score)} von 100 Punkten</span>${icon("chevron")}</summary>${rows}</details></section>` : "";
 }
 
 // Portale liefern Beschreibungen als einen Block mit Formatzeichen: Überschriften und Listen bekommen eigene Zeilen
@@ -340,30 +369,43 @@ const descHtml = (text) => esc(text
 function drawerHtml(it) {
   const imgs = [...new Set((it.extra?.images?.length ? it.extra.images : [it.image_url]).filter(realPhoto))];
   const history = it.price_history || [], place = [it.street, placeLine(it)].filter(Boolean).join(", ");
-  const figures = [["Kaufpreis", fmtEur(it.price), it.price_note], ["Wohnfläche", it.living_area ? `${fmtNum(it.living_area)} m²` : "–"], ["Zimmer", fmtNum(it.rooms)], ["Preis je m²", it.price_per_sqm ? fmtEur(it.price_per_sqm) : "–"]];
+  const figures = [["Wohnfläche", it.living_area && `${fmtNum(it.living_area)} m²`], ["Zimmer", it.rooms && fmtNum(it.rooms)], ["Preis je m²", it.price_per_sqm && fmtEur(it.price_per_sqm)],
+    ["Kaltmiete", it.rent_monthly && fmtEur(it.rent_monthly)], ["Hausgeld", it.hausgeld && fmtEur(it.hausgeld)], ["Baujahr", it.year_built]].filter(([, v]) => v);
+  const out = it.status === "aussortiert";
   return `
   <div class="sheet-head">
-    <span>${esc(sourceLabel(it.source))}</span>
-    <div class="actions"><a class="more" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Zum Inserat</a>${closeButton}</div>
+    <span class="sheet-from">${esc(sourceLabel(it.source))}</span>
+    <div class="actions">${stepsHtml(it.uid)}<a class="btn small" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Zum Inserat</a>${closeButton}</div>
   </div>
   <div class="sheet-body">
-    ${imgs.length ? `<div class="gallery-box"><div class="gallery" id="gallery">${imgs.map((src) => `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">`).join("")}</div>
-      ${imgs.length > 1 ? `<button class="turn prev" data-turn="-1" aria-label="Voriges Bild">${icon("chevron")}</button><button class="turn next" data-turn="1" aria-label="Nächstes Bild">${icon("chevron")}</button>` : ""}</div>` : ""}
-    <div class="title-block"><h2>${esc(it.title)}</h2><p>${esc(place)}</p><div class="marks">${marksHtml(it)}</div></div>
-    ${it.out_reason ? `<section class="panel out-note"><p class="caution"><b>${it.status === "aussortiert" ? "Aussortiert" : "Vorsicht"}:</b> ${esc(it.out_reason)}</p>
-      ${CLOUD ? "" : `<button class="btn" id="btn-keep">${it.status === "aussortiert" ? "Doch behalten" : "Wieder aussortieren"}</button>`}</section>` : ""}
-    <div class="figures">${figures.map(([k, v, note]) => `<div><span>${k}</span><b>${v}</b>${note ? `<small>${esc(note)}</small>` : ""}</div>`).join("")}</div>
-    ${checkPanel(it)}
-    <section class="panel"><h3>Euer Stand</h3>
-      <div class="segments wide" id="status-row" role="group" aria-label="Status">${Object.entries(STATUS_NAMES).map(([k, l]) => `<button class="seg ${it.user_status === k ? "on" : ""}" data-status="${k}" aria-pressed="${it.user_status === k}">${l}</button>`).join("")}</div>
-      <textarea id="notes" aria-label="Notizen" placeholder="Notizen, zum Beispiel Rückruf, Besichtigungstermin oder offene Fragen">${esc(it.notes || "")}</textarea></section>
-    <section class="panel" id="inquiry" ${CLOUD ? "hidden" : ""}></section>
-    <section class="panel" id="drawer-docs"><h3>Unterlagen</h3></section>
-    ${factsPanel(it)}
-    ${history.length > 1 ? `<section class="panel"><h3>Preisverlauf</h3>${sparkline(history)}${history.slice().reverse().map((h) => lineHtml(fmtDate(h.seen_at), fmtEur(h.price))).join("")}</section>` : ""}
-    ${(it.also_on || []).length ? `<section class="panel"><h3>Auch inseriert</h3>${it.also_on.map((a) => lineHtml(`<a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">${esc(sourceLabel(a.source))}</a>`, fmtEur(a.price))).join("")}</section>` : ""}
-    ${it.description ? `<section class="panel"><h3>Beschreibung</h3><div class="desc">${descHtml(it.description)}</div>${it.detail_fetched_at ? "" : '<p class="hint">Auszug aus der Ergebnisliste. Alles steht im Inserat.</p>'}</section>` : ""}
-    ${scorePanel(it)}
+    <div class="sheet-top ${imgs.length ? "" : "no-photo"}">
+      ${imgs.length ? `<div class="gallery-box"><div class="gallery" id="gallery">${imgs.map((src) => `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">`).join("")}</div>
+        ${imgs.length > 1 ? `<button class="turn prev" data-turn="-1" aria-label="Voriges Bild">${icon("chevron")}</button><button class="turn next" data-turn="1" aria-label="Nächstes Bild">${icon("chevron")}</button>` : ""}</div>` : ""}
+      <div class="summary">
+        <h2>${esc(it.title)}</h2>
+        <p>${esc(place)}</p>
+        <div class="marks">${marksHtml(it)}</div>
+        <div class="sum-price"><b>${fmtEur(it.price)}</b>${it.price_note ? `<span>${esc(it.price_note)}</span>` : ""}</div>
+        <div class="figures">${figures.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join("")}</div>
+        <div class="segments wide" id="status-row" role="group" aria-label="Euer Stand">${Object.entries(STATUS_NAMES).map(([k, l]) => `<button class="seg ${it.user_status === k ? "on" : ""}" data-status="${k}" aria-pressed="${it.user_status === k}">${l}</button>`).join("")}</div>
+        ${it.out_reason ? `<div class="caution out-note"><span><b>${out ? "Aussortiert" : "Vorsicht"}:</b> ${esc(it.out_reason)}</span>${CLOUD ? "" : `<button class="btn small" id="btn-keep">${out ? "Doch behalten" : "Wieder aussortieren"}</button>`}</div>` : ""}
+      </div>
+    </div>
+    <div class="sheet-cols">
+      <div>
+        ${checkPanel(it)}
+        ${factsPanel(it)}
+        ${it.description ? `<section class="panel late"><h3>Beschreibung</h3><div class="desc">${descHtml(it.description)}</div>${it.detail_fetched_at ? "" : '<p class="hint">Auszug aus der Ergebnisliste. Alles steht im Inserat.</p>'}</section>` : ""}
+        ${scorePanel(it)}
+      </div>
+      <div>
+        <section class="panel" id="inquiry" ${CLOUD ? "hidden" : ""}></section>
+        <section class="panel"><h3>Notizen</h3><textarea id="notes" aria-label="Notizen" placeholder="Rückruf, Besichtigungstermin, offene Fragen">${esc(it.notes || "")}</textarea></section>
+        <section class="panel" id="drawer-docs"><h3>Unterlagen</h3></section>
+        ${history.length > 1 ? `<section class="panel"><h3>Preisverlauf</h3>${sparkline(history)}${history.slice().reverse().map((h) => lineHtml(fmtDate(h.seen_at), fmtEur(h.price))).join("")}</section>` : ""}
+        ${(it.also_on || []).length ? `<section class="panel"><h3>Auch inseriert</h3>${it.also_on.map((a) => lineHtml(`<a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">${esc(sourceLabel(a.source))}</a>`, fmtEur(a.price))).join("")}</section>` : ""}
+      </div>
+    </div>
   </div>`;
 }
 
@@ -613,7 +655,7 @@ async function refreshStats() {
 // --------------------------------------------------------------------- Start
 function resetFilters() {
   Object.assign(state.filters, NO_FILTERS);
-  for (const id of ["#f-q", "#f-type", "#f-source", "#f-pmax", "#f-amin"]) $(id).value = "";
+  for (const id of ["#f-q", "#f-type", "#f-source", "#f-rented", "#f-pmax", "#f-amin"]) $(id).value = "";
 }
 
 function bindFilters() {
@@ -622,13 +664,17 @@ function bindFilters() {
   const typing = (id, key, ms) => $(id).addEventListener("input", (e) => { clearTimeout(t); t = setTimeout(() => { f[key] = e.target.value.trim(); reload(); }, ms); });
   const choice = (id, key) => $(id).addEventListener("change", (e) => { f[key] = e.target.value; reload(); });
   typing("#f-q", "q", 250); typing("#f-pmax", "price_max", 400); typing("#f-amin", "area_min", 400);
-  choice("#f-type", "property_type"); choice("#f-source", "source"); choice("#f-sort", "sort");
+  choice("#f-type", "property_type"); choice("#f-source", "source"); choice("#f-rented", "rented"); choice("#f-sort", "sort");
+  $("#list").addEventListener("click", (e) => {       // Überschriften der Spalten: noch ein Klick dreht die Reihenfolge um
+    const keys = e.target.closest("[data-sort]")?.dataset.sort.split(" ");
+    if (keys) { f.sort = keys[(keys.indexOf(f.sort) + 1) % keys.length]; reload(); }
+  });
   $("#f-group").addEventListener("click", (e) => {
     const b = e.target.closest("[data-group]");
     if (b) { f.group = b.dataset.group; renderGroups(); reload(); }
   });
-  $("#f-toggle").addEventListener("click", (e) => { const open = $("#f-more").hidden; $("#f-more").hidden = !open; e.currentTarget.setAttribute("aria-expanded", open); });
-  $("#f-reset").addEventListener("click", () => { const { group, q } = f; resetFilters(); Object.assign(f, { group, q }); $("#f-q").value = q; reload(); });
+  $("#f-toggle").addEventListener("click", (e) => e.currentTarget.setAttribute("aria-expanded", $("#f-more").classList.toggle("open")));
+  $("#f-reset").addEventListener("click", () => { const { group } = f; resetFilters(); f.group = group; reload(); });
   $("#btn-more").addEventListener("click", () => { state.offset += state.pageSize; loadListings(false); });
 }
 
@@ -638,6 +684,7 @@ function bindOffers(root) {
     if (e.target.closest("[data-reset]")) { showGroup(""); return; }
     const card = e.target.closest(".offer[data-uid]");
     if (!card) return;
+    if (e.target.closest("a")) return;          // „Inserat öffnen“
     const uid = card.dataset.uid, before = shownOffers.get(uid).user_status, act = e.target.closest("[data-act]")?.dataset.act;
     if (!act) { openDrawer(uid); return; }
     const next = act === "hide" ? "verworfen" : before === "favorit" ? "neu" : "favorit";
@@ -657,6 +704,7 @@ async function init() {
   first = Promise.all([refreshStatus(), refreshStats()]);
   first.catch(() => { /* wird unten gemeldet */ });
   state.config = await api("/api/config");
+  names.sources = state.config.sources;
   const types = new Set(state.config.profiles.flatMap((p) => p.filters?.property_types || []));
   $("#f-type-label").hidden = types.size === 1;        // wird nur eine Art gesucht, gibt es nichts auszuwählen
   $("#f-type").insertAdjacentHTML("beforeend", Object.entries(state.config.property_types).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join(""));
@@ -679,7 +727,12 @@ async function init() {
     if (e.target.closest("[data-logout]")) logout();
   });
   $("#drawer-backdrop").addEventListener("click", closeDrawer);
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !closeViewer() && $("#drawer").classList.contains("open")) closeDrawer(); });
+  $("#drawer").addEventListener("click", (e) => { const b = e.target.closest("[data-step]"); if (b) step(Number(b.dataset.step)); });
+  document.addEventListener("keydown", (e) => {
+    if (!$("#drawer").classList.contains("open")) { if (e.key === "Escape") closeViewer(); return; }
+    if (e.key === "Escape") { if (!closeViewer()) closeDrawer(); }
+    else if (["ArrowLeft", "ArrowRight"].includes(e.key) && !e.metaKey && !e.altKey && $("#viewer").hidden && !e.target.closest?.("input, textarea, select, .gallery")) step(e.key === "ArrowRight" ? 1 : -1);
+  });
   if (CLOUD) {
     // Gesucht wird am Mac, jeden Morgen; der Knopf holt nur den neuesten Stand
     $("#btn-run").textContent = "Neu laden";
