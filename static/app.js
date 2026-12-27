@@ -1,12 +1,12 @@
 // ImmoRadar Dashboard – ohne Build-Schritt, reines ES-Modul.
 // Derselbe Code läuft am Mac und online; woher die Daten kommen, regelt cloud.js.
-import { $, $$, esc, fmtEur, fmtNum, pct, count, ago, fmtDate, fmtWhen, icon, setHtml, toast, placeOf, photoHtml, realPhoto, keyword, coverOf, meterHtml } from "./util.js?v=28ada5ba30";
-import { CLOUD, api, refresh, macState, person, logout, NeedLogin, showLogin } from "./cloud.js?v=28ada5ba30";
-import { initPost, loadInquiries, loadDocuments, drawerDocs, closeViewer, isWriting } from "./post.js?v=28ada5ba30";
-import { initStart, loadStart, renderTiles, countsOf, topLabel, troubleOf } from "./start.js?v=28ada5ba30";
+import { $, $$, esc, fmtEur, fmtNum, pct, count, ago, fmtDate, fmtWhen, icon, setHtml, toast, placeOf, realPhoto, keyword, coverOf, isNew, offerHtml, shownOffers } from "./util.js?v=47c76f9f32";
+import { CLOUD, api, refresh, macState, person, logout, NeedLogin, showLogin } from "./cloud.js?v=47c76f9f32";
+import { initPost, loadInquiries, loadDocuments, drawerDocs, closeViewer, isWriting } from "./post.js?v=47c76f9f32";
+import { initStart, loadStart, renderNumbers, countsOf, topLabel, troubleOf } from "./start.js?v=47c76f9f32";
 
-let online = null;       // Seite „Online-Zugang“, gibt es nur am Mac
-let first = null;        // die ersten Zahlen; bis sie da sind, stehen Platzhalter auf der Seite
+let online = null, send = null;         // Seiten „Online-Zugang“ und „Anfragen versenden“, gibt es nur am Mac
+let first = null;                       // die ersten Zahlen; bis sie da sind, stehen Platzhalter auf der Seite
 
 const NO_FILTERS = { q: "", group: "", property_type: "", source: "", price_max: "", area_min: "" };
 const state = {
@@ -17,10 +17,10 @@ const state = {
   items: [],
   total: 0,
   offset: 0,
-  pageSize: 40,
+  pageSize: 30,
   filters: { ...NO_FILTERS, sort: "beste" },
   wasRunning: false,
-  startSub: "\u00a0",       // Zeile unter „Übersicht“; das Leerzeichen hält beim Laden den Platz frei
+  subs: {},                             // graue Fortsetzung der Überschrift je Seite
 };
 
 const STATUS_NAMES = { neu: "Neu", favorit: "Gemerkt", kontaktiert: "Kontaktiert", besichtigt: "Besichtigt", verworfen: "Verworfen" };
@@ -31,17 +31,17 @@ const remembered = { get: (k) => { try { return localStorage.getItem(k); } catch
 
 // ------------------------------------------------------------------- Seiten
 const VIEWS = {
-  uebersicht: { title: "Übersicht", section: "uebersicht" },
-  angebote: { title: "Angebote", sub: "Wohnungen aus euren Suchprofilen. Die Prozentzahl sagt, wie weit die Miete die Kosten deckt.", section: "angebote" },
-  favoriten: { title: "Merkliste", sub: "Angebote, die ihr euch gemerkt habt.", section: "angebote" },
-  anfragen: { title: "Anfragen", sub: "Alle E-Mails zu den angeschriebenen Objekten. Antworten könnt ihr gleich hier.", section: "anfragen" },
-  unterlagen: { title: "Unterlagen", sub: "Alle Dateien der Anbieter, nach Objekt und Art sortiert.", section: "unterlagen" },
-  bewertung: { title: "Bewertung", section: "bewertung", sub: CLOUD ? "Nach diesen Werten rechnet ImmoRadar. Ändern lassen sie sich am Mac."
-    : "Stell ein, wie gerechnet wird. Jede Änderung bewertet sofort alle Angebote neu." },
-  quellen: { title: "Portale", sub: "Woher die Angebote kommen und wie die letzten Suchläufe waren.", section: "quellen" },
-  online: { title: "Online-Zugang", sub: "Dasselbe Dashboard im Internet, für alle, die mitarbeiten.", section: "online" },
-  mehr: { title: "Mehr", section: "mehr" },
+  uebersicht: { section: "uebersicht" },
+  angebote: { title: "Angebote.", section: "angebote" },
+  favoriten: { title: "Merkliste.", section: "angebote" },
+  anfragen: { title: "Anfragen.", section: "anfragen" },
+  unterlagen: { title: "Unterlagen.", section: "unterlagen" },
+  bewertung: { title: "Einstellungen.", section: "bewertung", set: true, sub: CLOUD ? "Ändern lassen sie sich am Mac." : "" },
+  quellen: { title: "Einstellungen.", section: "quellen", set: true },
+  versand: { title: "Einstellungen.", section: "versand", set: true, local: true },
+  online: { title: "Einstellungen.", section: "online", set: true, local: true },
 };
+const usable = (view) => !!VIEWS[view] && !(CLOUD && VIEWS[view].local);
 
 // Nicht (mehr) angemeldet → Anmeldefeld; alles andere als kurze Meldung
 function problem(e) {
@@ -49,19 +49,36 @@ function problem(e) {
   else toast(e.message, 5000);
 }
 
+const hello = () => { const h = new Date().getHours(); return h < 4 || h >= 18 ? "Guten Abend" : h < 11 ? "Guten Morgen" : "Guten Tag"; };
+
+/** Überschrift: schwarz die Seite, grau dahinter in einem Satz, was es dort gerade gibt. */
+function setSub(view, text) {
+  state.subs[view] = text;
+  if (state.view === view) showTitle();
+}
+function showTitle() {
+  const v = VIEWS[state.view], me = CLOUD ? person() : remembered.get("immo_ich");
+  $("h1").classList.toggle("lines", !v.title);
+  $("#page-title").textContent = v.title || `${hello()}${me ? `, ${me}` : ""}.`;
+  $("#page-sub").textContent = state.subs[state.view] ?? v.sub ?? "";
+}
+
 function setView(view) {
-  const v = VIEWS[view], item = $(`.nav-item[data-view="${view}"]`), underMore = !item.hasAttribute("data-tab");
+  if (view === "einstellungen") view = remembered.get("immo_einstellung") || "bewertung";
+  if (!usable(view)) view = "uebersicht";
+  const v = VIEWS[view];
   if (state.view !== view) window.scrollTo(0, 0);
   state.view = view;
   $$(".nav-item").forEach((b) => {
-    b.classList.toggle("active", b === item || (underMore && b.classList.contains("nav-more")));
-    if (b === item) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+    b.classList.toggle("active", b.dataset.go === view);
+    if (b.dataset.go === view) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   });
-  $("#page-back").hidden = !underMore;
-  $("#page-eyebrow").textContent = view === "uebersicht" ? new Date().toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" }) : "";
-  $("#page-title").textContent = v.title;
-  $("#page-sub").textContent = view === "uebersicht" ? state.startSub : v.sub || "";
-  $$(".topbar-actions [data-for]").forEach((b) => (b.hidden = !b.dataset.for.split(" ").includes(view)));
+  $("#gear").classList.toggle("active", !!v.set);
+  $("#set-tabs").hidden = !v.set;
+  $$("#set-tabs .pill").forEach((b) => b.classList.toggle("on", b.dataset.go === view));
+  if (v.set) remembered.set("immo_einstellung", view);
+  showTitle();
+  $$(".hero-side [data-for]").forEach((b) => (b.hidden = !b.dataset.for.split(" ").includes(view)));
   $$(".view").forEach((s) => (s.hidden = s.id !== `view-${v.section}`));
   if (view === "uebersicht") showStart().catch(problem);
   else if (v.section === "angebote") {
@@ -71,30 +88,31 @@ function setView(view) {
   } else if (view === "anfragen") loadInquiries().catch(problem);
   else if (view === "unterlagen") loadDocuments().catch(problem);
   else if (view === "online") online.loadOnline(() => state.view === "online").catch(problem);
+  else if (view === "versand") send.loadSend(() => state.view === "versand").catch(problem);
   else if (view === "quellen") { renderSources(); loadRuns(); }
   else if (view === "bewertung") renderRules();
-  else if (view === "mehr") renderMore();
   history.replaceState(null, "", `#${view}`);
 }
 
 async function showStart() {
   await first;
-  const n = await loadStart(state.stats, state.status);
-  if (state.view !== "uebersicht") return;
-  const lr = state.status?.last_run, when = lr?.finished_at || lr?.started_at;
-  $("#page-sub").textContent = state.startSub = [n ? `${count(n, "Punkt", "Punkte")} zu erledigen` : "Alles erledigt",
-    state.status?.running ? "Suche läuft gerade" : when && `letzte Suche ${fmtWhen(when)}`].filter(Boolean).join(" · ");
+  const s = state.stats;
+  state.subs.uebersicht = s.top ? `${s.top === 1 ? "Eine Wohnung rechnet" : `${s.top} Wohnungen rechnen`} sich.` : s.near ? `Gerade rechnet sich keine Wohnung, ${s.near} ${s.near === 1 ? "ist" : "sind"} knapp dran.` : "Gerade rechnet sich keine Wohnung.";
+  if (state.view === "uebersicht") showTitle();
+  const me = await loadStart(s, state.status);
+  if (me && me !== remembered.get("immo_ich")) { remembered.set("immo_ich", me); if (state.view === "uebersicht") showTitle(); }
 }
 
 // ------------------------------------------------------------------- Zahlen in Leiste, Übersicht und Auswahl
 function renderCounts() {
   const s = state.stats;
   if (!s) return;
-  $("#nav-count-active").textContent = s.active || "";
-  $("#nav-count-fav").textContent = s.favorites || "";
-  $("#nav-count-replies").textContent = s.unseen_replies || "";
-  $("#nav-count-docs").textContent = s.documents || "";
-  renderTiles(s);
+  $("#nav-replies").hidden = !s.unseen_replies;
+  $("#nav-replies").textContent = s.unseen_replies || "";
+  const places = [...new Set((state.config?.profiles || []).filter((p) => p.active !== false).flatMap((p) => (p.filters?.region?.points || []).map((x) => x.name)))];
+  setSub("angebote", `${count(s.active, "Wohnung", "Wohnungen")}${places.length ? ` rund um ${places.join(" und ")}` : ""}.`);
+  setSub("favoriten", s.favorites ? `${count(s.favorites, "Angebot, das", "Angebote, die")} ihr euch gemerkt habt.` : "Hier steht, was ihr euch merkt.");
+  renderNumbers(s);
   renderGroups();
 }
 
@@ -103,7 +121,7 @@ function renderGroups() {
   if (!s) return;
   const n = countsOf(s);
   const groups = [["", "Alle", s.active], ["top", topLabel(s), n.top], ["near", "Knapp dran", n.near], ["new", "Neu", n.new], ["dropped", "Preis gesenkt", n.dropped]];
-  setHtml($("#f-group"), groups.map(([key, label, k]) => `<button class="seg ${state.filters.group === key ? "on" : ""}" data-group="${key}" aria-pressed="${state.filters.group === key}">${label}<small>${(k ?? 0).toLocaleString("de-DE")}</small></button>`).join(""));
+  setHtml($("#f-group"), groups.map(([key, label, k]) => `<button class="pill ${state.filters.group === key ? "on" : ""}" data-group="${key}" aria-pressed="${state.filters.group === key}">${label}<small>${(k ?? 0).toLocaleString("de-DE")}</small></button>`).join(""));
 }
 
 /** Von der Übersicht: genau die Angebote zeigen, die die Zahl dort meint. */
@@ -131,7 +149,7 @@ async function loadListings(reset = false) {
   const run = ++listRun;
   if (reset) {
     state.offset = 0;
-    $("#list").innerHTML = '<div class="skeleton"></div>'.repeat(4);
+    $("#list").innerHTML = '<div class="offer wait"></div>'.repeat(6);
   }
   try {
     const data = await api(`/api/listings?${listingQuery()}`);
@@ -146,30 +164,31 @@ async function loadListings(reset = false) {
 
 function renderList() {
   const list = $("#list"), f = state.filters, more = ["property_type", "source", "price_max", "area_min"].filter((k) => f[k]).length;
-  $("#result-meta").textContent = count(state.total, "Angebot", "Angebote");
+  $("#result-meta").textContent = state.view === "angebote" && (more || f.q) ? count(state.total, "Treffer", "Treffer") : "";
   $("#f-count").hidden = !more;
   $("#f-count").textContent = more || "";
   $("#f-reset").hidden = !more;
   $("#btn-more").hidden = state.items.length >= state.total;
   $(".list-head").hidden = !state.items.length;
-  if (state.items.length) { list.innerHTML = state.items.map(cardHtml).join(""); return; }
+  if (state.items.length) { list.innerHTML = state.items.map((it) => offerHtml(it, nearFrom())).join(""); return; }
   list.innerHTML = state.view === "favoriten" ? `<div class="empty"><h3>Noch nichts gemerkt</h3>Tippe bei einem Angebot auf den Stern, dann steht es hier.</div>`
     : state.status?.running && !state.stats?.active ? `<div class="empty"><h3>Suche läuft …</h3>Die ersten Angebote erscheinen in wenigen Minuten.</div>`
-    : `<div class="empty"><h3>Nichts gefunden</h3>Mit dieser Auswahl gibt es gerade kein Angebot.<br><button class="btn small" data-reset>Alle Angebote zeigen</button></div>`;
+    : `<div class="empty"><h3>Nichts gefunden</h3>Mit dieser Auswahl gibt es gerade kein Angebot.<br><button class="btn" data-reset>Alle Angebote zeigen</button></div>`;
 }
 
-function badgesHtml(it, all = false) {
-  const b = [];
-  if (it.status === "inactive") b.push('<span class="badge gone">Nicht mehr online</span>');
-  if (["kontaktiert", "besichtigt"].includes(it.user_status)) b.push(`<span class="badge mine">${STATUS_NAMES[it.user_status]}</span>`);
-  if (Date.now() - new Date(it.first_seen).getTime() < 86400e3) b.push('<span class="badge new">Neu</span>');
-  if (it.price_dropped && it.previous_price) b.push(`<span class="badge drop">Preis gesenkt, vorher ${fmtEur(it.previous_price)}</span>`);
-  if (it.extra?.auction) b.push('<span class="badge warn">Versteigerung</span>');
-  if (it.rented) b.push('<span class="badge">Vermietet</span>');
-  if (it.commission_free) b.push('<span class="badge">Provisionsfrei</span>');
-  if (it.seller_type === "privat") b.push('<span class="badge">Privat</span>');
-  if (all && it.gross_yield) b.push(`<span class="badge">Rendite ${pct(it.gross_yield)}</span>`);
-  return (all ? b : b.slice(0, 3)).join("");
+/** Eigenschaften in den Details, als Text statt als bunte Schilder. */
+function marksHtml(it) {
+  const auction = it.extra?.auction;
+  return [
+    it.status === "inactive" && ["warn", "Nicht mehr online"],
+    isNew(it) && ["new", "Neu"],
+    it.price_dropped && it.previous_price && ["good", `Preis gesenkt, vorher ${fmtEur(it.previous_price)}`],
+    auction && ["warn", "Versteigerung"],
+    it.rented && ["", "Vermietet"],
+    it.commission_free && ["", "Provisionsfrei"],
+    it.seller_type === "privat" && ["", "Von privat"],
+    it.gross_yield && ["", `Rendite ${pct(it.gross_yield)}`],
+  ].filter(Boolean).map(([cls, text]) => `<span class="${cls}">${esc(text)}</span>`).join("");
 }
 
 function placeLine(it) {
@@ -180,56 +199,36 @@ function placeLine(it) {
   return [[it.zip, town].filter(Boolean).join(" ") + (part ? `, ${part}` : ""), near].filter(Boolean).join(" · ");
 }
 
-const coverHtml = (c) => `<div class="cover ${c.cls}">${c.percent == null ? "" : `<b>${c.percent} %</b>`}<span title="${esc(c.label)}">${esc(c.label)}</span>${c.percent == null ? "" : meterHtml(c)}</div>`;
-
-function cardHtml(it) {
-  const fav = it.user_status === "favorit";
-  const size = [it.living_area && `${fmtNum(it.living_area)} m²`, it.rooms && `${fmtNum(it.rooms)} Zi.`].filter(Boolean).join(" · ");
-  const kind = it.property_type && it.property_type !== "wohnung" ? ` · ${esc(typeLabel(it.property_type))}` : "";
-  return `<article class="card" data-uid="${esc(it.uid)}" tabindex="0">
-    ${photoHtml(it)}
-    <div class="card-text">
-      <h3 class="card-title">${esc(it.title || "Ohne Titel")}</h3>
-      <div class="card-place">${esc(placeLine(it))}${kind} · <a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer" data-act="open" title="Inserat öffnen">${esc(sourceLabel(it.source))}</a></div>
-      <div class="badges">${badgesHtml(it)}</div>
-    </div>
-    <div class="card-price"><b>${fmtEur(it.price)}${it.price_note ? ` <small>${esc(it.price_note)}</small>` : ""}</b><span>${size}</span><span>${it.price_per_sqm ? `${fmtEur(it.price_per_sqm)}/m²` : ""}</span></div>
-    ${coverHtml(coverOf(it, nearFrom()))}
-    <div class="card-actions">
-      <button class="icon-btn star ${fav ? "on" : ""}" data-act="fav" aria-pressed="${fav}" aria-label="Merken" title="${fav ? "Von der Merkliste nehmen" : "Merken"}">${icon("star")}</button>
-      <button class="icon-btn" data-act="hide" aria-label="Verwerfen" title="Verwerfen">${icon("close")}</button>
-    </div>
-  </article>`;
-}
-
 async function setUserStatus(uid, status, silent = false) {
   await api(`/api/listings/${encodeURIComponent(uid)}`, { method: "PATCH", body: JSON.stringify({ user_status: status }) });
-  const it = state.items.find((x) => x.uid === uid);
-  if (it) it.user_status = status;
+  for (const it of [shownOffers.get(uid), state.items.find((x) => x.uid === uid)]) if (it) it.user_status = status;
   if (!silent) toast(status === "favorit" ? "Steht jetzt auf der Merkliste" : status === "verworfen" ? "Angebot verworfen" : "Status gespeichert");
   refreshStats();
 }
 
-/** Zeile nach einer Änderung neu zeichnen oder aus der Liste nehmen. */
+/** Karte nach einer Änderung neu zeichnen oder aus der Liste nehmen. */
 function updateCard(uid) {
-  const card = $(`.card[data-uid="${CSS.escape(uid)}"]`), it = state.items.find((x) => x.uid === uid);
-  if (!card || !it) return;
+  const it = shownOffers.get(uid), cards = $$(`.offer[data-uid="${CSS.escape(uid)}"]`);
+  if (!it || !cards.length) return;
   const gone = state.view === "favoriten" ? it.user_status !== "favorit" : it.user_status === "verworfen";
-  if (!gone) { card.outerHTML = cardHtml(it); return; }
-  state.items = state.items.filter((x) => x !== it);
+  if (!gone) { cards.forEach((c) => { c.outerHTML = offerHtml(it, nearFrom()); }); return; }
+  if (state.view === "uebersicht") { showStart().catch(problem); return; }
+  state.items = state.items.filter((x) => x.uid !== uid);
   state.total -= 1;
-  if (state.items.length) { card.remove(); $("#result-meta").textContent = count(state.total, "Angebot", "Angebote"); } else renderList();
+  if (state.items.length) cards.forEach((c) => c.remove()); else renderList();
 }
 
 // ------------------------------------------------------------------- Details
+const closeButton = `<button class="sheet-close" id="drawer-close" aria-label="Schließen">${icon("close")}</button>`;
 let backTo = null;       // Element, das vor dem Öffnen den Fokus hatte
 async function openDrawer(uid) {
   const drawer = $("#drawer");
   if (!drawer.classList.contains("open")) backTo = document.activeElement;
-  drawer.innerHTML = '<div class="drawer-body"><div class="skeleton tall"></div><div class="skeleton"></div></div>';
+  drawer.innerHTML = '<div class="sheet-head"></div><div class="sheet-body"><div class="skeleton tall"></div><div class="skeleton"></div></div>';
   drawer.classList.add("open");
   drawer.setAttribute("aria-hidden", "false");
   $("#drawer-backdrop").hidden = false;
+  document.documentElement.style.overflow = "hidden";       // die Seite dahinter bleibt stehen
   try {
     const it = await api(`/api/listings/${encodeURIComponent(uid)}/detail`);
     drawer.innerHTML = drawerHtml(it);
@@ -237,7 +236,7 @@ async function openDrawer(uid) {
     bindDrawer(it);
     $("#drawer-close").focus({ preventScroll: true });
   } catch (e) {
-    drawer.innerHTML = `<div class="drawer-head"><span></span><button class="icon-btn fill" id="drawer-close" aria-label="Schließen">${icon("close")}</button></div><div class="drawer-body"><div class="empty"><h3>Konnte nicht laden</h3>${esc(e.message)}</div></div>`;
+    drawer.innerHTML = `<div class="sheet-head"><span></span>${closeButton}</div><div class="sheet-body"><div class="empty"><h3>Konnte nicht laden</h3>${esc(e.message)}</div></div>`;
     $("#drawer-close").onclick = closeDrawer;
   }
 }
@@ -246,6 +245,7 @@ function closeDrawer() {
   $("#drawer").classList.remove("open");
   $("#drawer").setAttribute("aria-hidden", "true");
   $("#drawer-backdrop").hidden = true;
+  document.documentElement.style.overflow = "";
   if (backTo?.isConnected) backTo.focus({ preventScroll: true });
   backTo = null;
 }
@@ -264,13 +264,13 @@ function verdictOf(qc) {
   const gap = fmtEur(Math.abs(qc.gap_month));
   if (qc.ratio == null) return "Keine Miete bekannt, deshalb nicht berechenbar.";
   if (qc.passes) return `Die Rechnung geht auf. Die Miete liegt im Monat <b>${gap}</b> über den Kosten.`;
-  if (qc.math_passes) return `Rechnerisch ginge es auf. Vorher klären: ${esc(qc.blocked_by.map(keyword).join(", "))}`;
+  if (qc.math_passes) return `Rechnerisch ginge es auf. Vorher klären: <b>${esc(qc.blocked_by.map(keyword).join(", "))}</b>.`;
   return `Die Rechnung geht nicht auf. Im Monat fehlen <b>${gap}</b>.${qc.break_even_price ? ` Sie geht auf bis zu einem Angebotspreis von <b>${fmtEur(qc.break_even_price)}</b>.` : ""}`;
 }
 
 function checkPanel(it) {
   const qc = it.quickcheck;
-  if (!qc) return `<section class="panel"><h3>Rechnung</h3><p class="hint">Ohne Preis und Wohnfläche nicht berechenbar.</p></section>`;
+  if (!qc) return `<section class="panel"><h3>Rechnung</h3><p class="desc">Ohne Preis und Wohnfläche nicht berechenbar.</p></section>`;
   const p = qc.params || {}, c = coverOf(it, nearFrom());
   const de = (v) => String(v).replace(".", ","), share = (v) => `${de(+(v * 100).toFixed(2))} %`, month = (v) => `${fmtEur(v)} / Mon.`;
   const kind = qc.rent_basis_kind === "ist" ? "Kaltmiete laut Inserat" : qc.rent_estimated_from_neighbour ? "Kaltmiete, geschätzt" : "Kaltmiete laut Mietspiegel";
@@ -286,8 +286,8 @@ function checkPanel(it) {
   return `<section class="panel check">
     <h3>Rechnung</h3>
     <div class="check-top ${c.cls}">${c.percent == null ? "" : `<span class="check-num">${c.percent} %</span>`}<p>${verdictOf(qc)}</p></div>
-    ${qc.rent_net != null ? bar("Miete nach Ausfallwagnis", qc.rent_net, c.cls) + bar("Kosten", qc.cost_month, "cost") : ""}
-    ${mentioned.length ? `<p class="caution">${icon("alert")}<span>Im Inserat erwähnt: ${esc(mentioned.join(", "))}</span></p>` : ""}
+    ${qc.rent_net != null ? bar("Miete nach Ausfallwagnis", qc.rent_net, `rent ${c.cls}`) + bar("Kosten", qc.cost_month, "") : ""}
+    ${mentioned.length ? `<p class="caution"><b>Im Inserat erwähnt:</b> ${esc(mentioned.join(", "))}</p>` : ""}
     <details class="fold" data-fold="rechnung" ${remembered.get("immo_rechnung") === "1" ? "open" : ""}><summary>So wird gerechnet${icon("chevron")}</summary>
       ${lineHtml(`Kaufpreis − ${Math.round(p.verhandlung * 100)} % Verhandlung`, fmtEur(qc.price_negotiated))}
       ${p.zins != null ? lineHtml(`Zins ${share(p.zins)} im Jahr`, month(qc.zins_month)) : ""}
@@ -341,23 +341,20 @@ function drawerHtml(it) {
   const history = it.price_history || [], place = [it.street, placeLine(it)].filter(Boolean).join(", ");
   const figures = [["Kaufpreis", fmtEur(it.price), it.price_note], ["Wohnfläche", it.living_area ? `${fmtNum(it.living_area)} m²` : "–"], ["Zimmer", fmtNum(it.rooms)], ["Preis je m²", it.price_per_sqm ? fmtEur(it.price_per_sqm) : "–"]];
   return `
-  <div class="drawer-head">
+  <div class="sheet-head">
     <span>${esc(sourceLabel(it.source))}</span>
-    <div class="actions"><a class="btn btn-primary small" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Zum Inserat</a>
-      <button class="icon-btn fill" id="drawer-close" aria-label="Schließen">${icon("close")}</button></div>
+    <div class="actions"><a class="more" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Zum Inserat</a>${closeButton}</div>
   </div>
-  <div class="drawer-body">
+  <div class="sheet-body">
     ${imgs.length ? `<div class="gallery-box"><div class="gallery" id="gallery">${imgs.map((src) => `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">`).join("")}</div>
-      ${imgs.length > 1 ? `<button class="icon-btn turn prev" data-turn="-1" aria-label="Voriges Bild">${icon("chevron")}</button><button class="icon-btn turn next" data-turn="1" aria-label="Nächstes Bild">${icon("chevron")}</button>` : ""}</div>` : ""}
-    <div class="title-block"><h2>${esc(it.title)}</h2><p>${esc(place)}</p><div class="badges">${badgesHtml(it, true)}</div></div>
+      ${imgs.length > 1 ? `<button class="turn prev" data-turn="-1" aria-label="Voriges Bild">${icon("chevron")}</button><button class="turn next" data-turn="1" aria-label="Nächstes Bild">${icon("chevron")}</button>` : ""}</div>` : ""}
+    <div class="title-block"><h2>${esc(it.title)}</h2><p>${esc(place)}</p><div class="marks">${marksHtml(it)}</div></div>
     <div class="figures">${figures.map(([k, v, note]) => `<div><span>${k}</span><b>${v}</b>${note ? `<small>${esc(note)}</small>` : ""}</div>`).join("")}</div>
     ${checkPanel(it)}
     <section class="panel"><h3>Euer Stand</h3>
       <div class="segments wide" id="status-row" role="group" aria-label="Status">${Object.entries(STATUS_NAMES).map(([k, l]) => `<button class="seg ${it.user_status === k ? "on" : ""}" data-status="${k}" aria-pressed="${it.user_status === k}">${l}</button>`).join("")}</div>
       <textarea id="notes" aria-label="Notizen" placeholder="Notizen, zum Beispiel Rückruf, Besichtigungstermin oder offene Fragen">${esc(it.notes || "")}</textarea></section>
-    ${CLOUD ? "" : `<section class="panel" id="inquiry"><h3>Anfrage an den Anbieter</h3>
-      <p class="hint">Bittet um Jahresabrechnung, Hausgeld, Instandhaltung, Sonderumlagen, Protokolle, Mietvertrag und Besonderheiten.</p>
-      <button class="btn" id="inquiry-open">Anfrage ansehen</button></section>`}
+    <section class="panel" id="inquiry" ${CLOUD ? "hidden" : ""}></section>
     <section class="panel" id="drawer-docs"><h3>Unterlagen</h3></section>
     ${factsPanel(it)}
     ${history.length > 1 ? `<section class="panel"><h3>Preisverlauf</h3>${sparkline(history)}${history.slice().reverse().map((h) => lineHtml(fmtDate(h.seen_at), fmtEur(h.price))).join("")}</section>` : ""}
@@ -378,7 +375,7 @@ function bindDrawer(it) {
     $$("#status-row .seg").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", x === b); });
     updateCard(uid);
   }));
-  if ($("#inquiry-open")) $("#inquiry-open").onclick = () => openInquiry(it);
+  send?.inquiryPanel(it).catch(problem);
   let timer;
   $("#notes").oninput = (e) => {
     clearTimeout(timer);
@@ -386,36 +383,6 @@ function bindDrawer(it) {
       await api(`/api/listings/${encodeURIComponent(uid)}`, { method: "PATCH", body: JSON.stringify({ notes: e.target.value }) });
       toast("Notiz gespeichert");
     }, 700);
-  };
-}
-
-// ------------------------------------------------------------------ Anfrage an den Anbieter
-async function openInquiry(it) {
-  const box = $("#inquiry"), path = `/api/listings/${encodeURIComponent(it.uid)}/inquiry`, open = $("#inquiry-open");
-  open.disabled = true;
-  open.textContent = "Suche Kontakt im Inserat …";
-  let q;
-  try { q = await api(path); } catch (e) { toast(e.message); open.disabled = false; open.textContent = "Anfrage ansehen"; return; }
-  if (!box.isConnected) return;
-  const info = q.sent ? `Gesendet am ${fmtDate(q.sent.sent_at)} an ${esc(q.sent.email)}.`
-    : q.email ? `Geht an <b>${esc(q.email)}</b>.`
-    : "Der Anbieter nennt keine E-Mail-Adresse. Text kopieren und im Kontaktformular des Inserats einfügen.";
-  box.innerHTML = `<h3>Anfrage an den Anbieter</h3><p class="hint">${info}</p>
-    <div class="letter"><b>${esc(q.subject)}</b><div class="desc">${esc(q.text)}</div></div>
-    <div class="actions wrap">
-      ${q.email && !q.sent ? '<button class="btn btn-primary" id="inquiry-send">An Anbieter senden</button>' : ""}
-      <button class="btn" id="inquiry-copy">Text kopieren</button>
-      <button class="btn" id="inquiry-test">Test an mich</button>
-    </div>`;
-  const send = async (btn, ziel, done) => {
-    btn.disabled = true;
-    try { const r = await api(path, { method: "POST", body: JSON.stringify({ ziel }) }); toast(`Gesendet an ${r.email}`); if (done) done(); }
-    catch (e) { toast(e.message); btn.disabled = false; }
-  };
-  $("#inquiry-copy").onclick = async () => { await navigator.clipboard.writeText(q.text); toast("Text kopiert"); };
-  $("#inquiry-test").onclick = (e) => send(e.currentTarget, "test");
-  if ($("#inquiry-send")) $("#inquiry-send").onclick = (e) => {
-    if (confirm(`Anfrage jetzt an ${q.email} senden?`)) send(e.currentTarget, "anbieter", () => openDrawer(it.uid));
   };
 }
 
@@ -473,10 +440,10 @@ async function renderTuner() {
 function renderPresets(b) {
   $("#preset-list").innerHTML = b.filter.map((p) => `
     <span class="preset ${b.aktiv === p.name ? "on" : ""}">
-      <button type="button" class="preset-apply" data-name="${esc(p.name)}" aria-pressed="${b.aktiv === p.name}">${b.aktiv === p.name ? icon("check") : ""}${esc(p.name)}</button>
+      <button type="button" class="preset-apply" data-name="${esc(p.name)}" aria-pressed="${b.aktiv === p.name}">${esc(p.name)}</button>
       ${p.fest ? "" : `<button type="button" class="preset-del" data-name="${esc(p.name)}" aria-label="Filter löschen" title="Filter löschen">${icon("close")}</button>`}
     </span>`).join("");
-  $("#tuner-state").textContent = b.aktiv ? `Aktiv: ${b.aktiv}` : "Eigene Werte, nicht gespeichert";
+  $("#tuner-state").textContent = b.aktiv ? "" : "Eigene Werte, nicht gespeichert";
 }
 
 function tunerValues() {
@@ -498,7 +465,7 @@ function tunerPreview() {
   const need = (rate + res) / (1 - w.mietausfall);
   $("#tuner-preview").innerHTML = `<b>Beispiel: Wohnung für ${fmtEur(price)} mit ${area} m²</b>
     ${lineHtml("Preis nach Verhandlung", fmtEur(neg))}${lineHtml("Zins", `${fmtEur(zins)} / Mon.`)}${lineHtml("Tilgung", `${fmtEur(tilg)} / Mon.`)}${lineHtml("Rücklage", `${fmtEur(res)} / Mon.`)}
-    ${lineHtml("Kosten im Monat", fmtEur(rate + res), true)}${lineHtml("Nötige Kaltmiete mit Mietausfallwagnis", `${fmtEur(need)} (${fmtNum(need / area)} €/m²)`, true)}`;
+    ${lineHtml("Kosten im Monat", fmtEur(rate + res), true)}${lineHtml(`Nötige Kaltmiete<small>mit Mietausfallwagnis, ${fmtNum(need / area)} €/m²</small>`, fmtEur(need), true)}`;
 }
 
 let tunerTimer;
@@ -603,23 +570,12 @@ function renderStatus() {
   if (!st) return;
   if (!CLOUD) {
     $("#btn-run").disabled = st.running;
-    $("#btn-run span").textContent = st.running ? "Suche läuft …" : "Jetzt suchen";
+    $("#btn-run").textContent = st.running ? "Suche läuft …" : "Jetzt suchen";
   }
   const [cls, text] = statusLine();
-  setHtml($("#sidebar-status"), `<button class="foot-status" data-go="quellen"><span class="status ${cls}">${esc(text)}</span></button>
-    ${statusRows().map(([k, v]) => `<div class="foot-line"><span>${k}</span><span>${v}</span></div>`).join("")}
-    ${CLOUD ? `<div class="foot-line"><span title="Angemeldet">${esc(person())}</span><button class="link" data-logout>Abmelden</button></div>` : ""}`);
-  if (state.view === "mehr") renderMore();
-}
-
-/** Nur auf schmalen Bildschirmen: alles, was in der Leiste unten keinen Platz hat. */
-function renderMore() {
-  if (!state.status) return;
-  const [cls, text] = statusLine();
-  setHtml($("#more-list"), $$(".nav-item:not([data-tab])").map((b) => `<button class="row" data-go="${b.dataset.view}"><span class="row-icon">${b.querySelector("svg").outerHTML}</span>
-    <span class="row-main row-title">${esc(b.querySelector("span").textContent)}</span><span class="row-side">${esc(b.querySelector(".nav-count")?.textContent || "")}</span><span class="chev">${icon("chevron")}</span></button>`).join(""));
-  setHtml($("#more-status"), `<div class="row"><span class="row-main status ${cls}">${esc(text)}</span></div>${statusRows().map(([k, v]) => `<div class="row"><span class="row-main">${k}</span><span class="row-side">${v}</span></div>`).join("")}
-    ${CLOUD ? `<div class="row"><span class="row-main">Angemeldet als ${esc(person())}</span><button class="link" data-logout>Abmelden</button></div>` : ""}`);
+  $("#gear").classList.toggle("warn", !CLOUD && cls === "warn");
+  setHtml($("#foot"), `<span class="status ${cls}">${esc(text)}</span>${statusRows().map(([k, v]) => `<span>${k} ${v}</span>`).join("")}
+    ${CLOUD ? `<span class="foot-end">Angemeldet als ${esc(person())} · <button class="link" data-logout>Abmelden</button></span>` : ""}`);
 }
 
 async function refreshStatus() {
@@ -665,26 +621,24 @@ function bindFilters() {
   $("#btn-more").addEventListener("click", () => { state.offset += state.pageSize; loadListings(false); });
 }
 
-function bindList() {
-  $("#list").addEventListener("click", async (e) => {
+/** Klicks auf Karten, in der Liste genauso wie auf der Übersicht. */
+function bindOffers(root) {
+  root.addEventListener("click", async (e) => {
     if (e.target.closest("[data-reset]")) { showGroup(""); return; }
-    const card = e.target.closest(".card");
+    const card = e.target.closest(".offer[data-uid]");
     if (!card) return;
-    const uid = card.dataset.uid, it = state.items.find((x) => x.uid === uid), before = it.user_status;
-    const act = e.target.closest("[data-act]")?.dataset.act;
-    if (act === "open") return;
-    e.preventDefault();
+    const uid = card.dataset.uid, before = shownOffers.get(uid).user_status, act = e.target.closest("[data-act]")?.dataset.act;
     if (!act) { openDrawer(uid); return; }
     const next = act === "hide" ? "verworfen" : before === "favorit" ? "neu" : "favorit";
     await setUserStatus(uid, next, true);
     updateCard(uid);
-    const undo = { label: "Rückgängig", run: async () => { await setUserStatus(uid, before, true); loadListings(true); } };
+    const undo = { label: "Rückgängig", run: async () => { await setUserStatus(uid, before, true); if (state.view === "uebersicht") showStart().catch(problem); else loadListings(true); } };
     if (next === "verworfen") toast("Angebot verworfen", 6000, undo);
     else if (next === "neu" && state.view === "favoriten") toast("Von der Merkliste genommen", 6000, undo);
     else toast(next === "favorit" ? "Steht jetzt auf der Merkliste" : "Von der Merkliste genommen");
   });
-  $("#list").addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && e.target.classList.contains("card")) openDrawer(e.target.dataset.uid);
+  root.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && e.target.classList.contains("offer")) openDrawer(e.target.dataset.uid);
   });
 }
 
@@ -697,13 +651,17 @@ async function init() {
   $("#f-type").insertAdjacentHTML("beforeend", Object.entries(state.config.property_types).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join(""));
   $("#f-source").insertAdjacentHTML("beforeend", Object.entries(state.config.sources).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join(""));
   bindFilters();
-  bindList();
+  bindOffers($("#list"));
+  bindOffers($("#start-offers"));
   bindTuner();
-  initPost({ openDrawer, closeDrawer, refreshStats, setView });
-  initStart({ openDrawer, showGroup, reload: () => { refreshStats(); showStart().catch(problem); } });
-  if (CLOUD) $('.nav-item[data-view="online"]').remove();
-  else { online = await import("./online.js"); online.initOnline(); }
-  $$(".nav-item").forEach((b) => b.addEventListener("click", () => setView(b.dataset.view)));
+  initPost({ openDrawer, closeDrawer, refreshStats, setView, setSub });
+  initStart({ showGroup, reload: () => { refreshStats(); showStart().catch(problem); } });
+  if (CLOUD) $$("#set-tabs .pill").filter((b) => VIEWS[b.dataset.go].local).forEach((b) => b.remove());
+  else {
+    [online, send] = await Promise.all([import("./online.js"), import("./send.js")]);
+    online.initOnline();
+    send.initSend({ closeDrawer, setView });
+  }
   document.addEventListener("click", (e) => {
     const go = e.target.closest("[data-go]")?.dataset.go;
     if (go) setView(go);
@@ -713,8 +671,7 @@ async function init() {
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !closeViewer() && $("#drawer").classList.contains("open")) closeDrawer(); });
   if (CLOUD) {
     // Gesucht wird am Mac, jeden Morgen; der Knopf holt nur den neuesten Stand
-    $("#btn-run span").textContent = "Neu laden";
-    $("#btn-run").classList.remove("btn-primary");
+    $("#btn-run").textContent = "Neu laden";
     $("#btn-run").dataset.for = "uebersicht angebote favoriten anfragen unterlagen quellen";
     $("#btn-run").addEventListener("click", async (e) => {
       const btn = e.currentTarget;
@@ -728,8 +685,8 @@ async function init() {
     state.wasRunning = true;
     refreshStatus();
   });
-  const initial = location.hash.slice(1);
-  setView(VIEWS[initial] && !(CLOUD && initial === "online") ? initial : "uebersicht");
+  setView(location.hash.slice(1));
+  window.addEventListener("hashchange", () => setView(location.hash.slice(1)));
   await first;
   if (!CLOUD) { setInterval(refreshStatus, 8000); setInterval(watchLocal, 60e3); return; }
   // Online: jede Minute nachsehen, ob es etwas Neues gibt (unveränderte Dateien werden nicht erneut geladen)
@@ -762,7 +719,7 @@ document.addEventListener("error", (e) => { if (e.target.tagName === "IMG" && e.
 init().catch((e) => {
   if (e instanceof NeedLogin) showLogin(e.message);
   else {
-    $("#start-tiles").innerHTML = $("#start-offers").innerHTML = "";
+    for (const id of ["#start-numbers", "#start-offers", "#start-inq", "#start-docs"]) $(id).hidden = true;
     $("#start-todo").innerHTML = `<div class="empty"><h3>Konnte nicht laden</h3>${esc(e.message)}<br><button class="btn">Erneut versuchen</button></div>`;
     $("#start-todo .btn").onclick = () => location.reload();
   }

@@ -38,27 +38,19 @@ export const fmtSize = (n) => (n == null ? "" : n < 1048576 ? `${Math.max(1, Mat
 const PATHS = {
   star: '<path d="m12 3.4 2.7 5.5 6 .9-4.4 4.2 1.1 6-5.4-2.9L6.6 20l1.1-6L3.3 9.8l6-.9z"/>',
   close: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
-  external: '<path d="M13.5 4.5h6v6M19.5 4.5l-8.5 8.5M17.5 13.5v4.5a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 18V8A1.5 1.5 0 0 1 6 6.5h4.5"/>',
   home: '<path d="M3.5 10.8 12 4l8.5 6.8M5.5 9.5V19a1 1 0 0 0 1 1H10v-5.5h4V20h3.5a1 1 0 0 0 1-1V9.5"/>',
   chevron: '<path d="m9 5 7 7-7 7"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
-  mail: '<rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="m3.8 7.5 7.1 5.3a1.9 1.9 0 0 0 2.2 0l7.1-5.3"/>',
-  question: '<path d="M8.8 9.2a3.2 3.2 0 1 1 4.9 2.7c-1 .7-1.7 1.3-1.7 2.6M12 18v.1"/>',
-  alert: '<path d="M12 6.5v7M12 17.5v.1"/>',
-  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
-  near: '<path d="M5 18 18 5M9 5h9v9"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>',
-  down: '<path d="M12 5v14M6 13l6 6 6-6"/>',
   save: '<path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14"/>',
   folder: '<path d="M3 7.5A2 2 0 0 1 5 5.5h4l2 2h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
-  search: '<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.3-4.3"/>',
 };
 export const icon = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true">${PATHS[name]}</svg>`;
+export const chevron = `<span class="chev">${icon("chevron")}</span>`;
 
 // ------------------------------------------------------------------ Darstellung eines Angebots (Liste, Übersicht, Details)
 export const placeOf = (it) => it.municipality || it.city || "Ort unbekannt";
+export const isNew = (it) => Date.now() - new Date(it.first_seen).getTime() < 86400e3;
 export const realPhoto = (url) => !!url && !/placeholder/i.test(url);       // manche Portale liefern ein „kein Foto“-Bild
-export const photoHtml = (it) => `<span class="photo">${icon("home")}${realPhoto(it.image_url) ? `<img src="${esc(it.image_url)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}</span>`;
 /** Stichwörter aus dem Inserat stehen klein in den Einstellungen: „nießbrauch“ → „Nießbrauch“, „zum ausbau“ → „zum Ausbau“ */
 export const keyword = (w) => ({ niessbrauch: "Nießbrauch", "zum ausbau": "zum Ausbau" }[w] || (/ |bedürftig$|^unausgebaut$/.test(w) ? w : w[0].toUpperCase() + w.slice(1)));
 
@@ -66,12 +58,28 @@ export const keyword = (w) => ({ niessbrauch: "Nießbrauch", "zum ausbau": "zum 
 export function coverOf(it, nearFrom = 0.8) {
   const qc = it.quickcheck;
   if (!qc || qc.ratio == null) return { cls: "none", percent: null, label: "Keine Miete bekannt" };
-  if (qc.passes) return { cls: "pass", percent: Math.round(qc.ratio * 100), label: "Rechnung geht auf" };
-  const percent = Math.floor(qc.ratio * 100), why = (qc.blocked_by || [])[0];
-  if (qc.math_passes) return { cls: "near", percent, label: why ? `Erst klären: ${keyword(why)}` : "Erst klären" };
-  return { cls: qc.ratio >= nearFrom ? "near" : "low", percent, label: qc.break_even_price ? `Geht auf bis ${fmtEur(qc.break_even_price)}` : "Rechnung geht nicht auf" };
+  const percent = qc.passes ? Math.round(qc.ratio * 100) : Math.floor(qc.ratio * 100), label = `Miete deckt ${percent} % der Kosten`;
+  if (qc.passes) return { cls: "pass", percent, label };
+  if (qc.math_passes) return { cls: "near", percent, label: `Erst klären: ${keyword((qc.blocked_by || [])[0] || "Angaben im Inserat")}` };
+  return { cls: qc.ratio >= nearFrom ? "near" : "low", percent, label };
 }
-export const meterHtml = (c) => `<i class="meter"><i style="width:${Math.min(100, c.percent || 0)}%"></i></i>`;
+
+export const shownOffers = new Map();       // Kennung → Angebot, für Klicks auf eine Karte
+/** Karte mit Foto: Preis, Lage und Größe, Titel des Inserats, Deckung. Mehr steht in den Details. */
+export function offerHtml(it, nearFrom) {
+  shownOffers.set(it.uid, it);
+  const c = coverOf(it, nearFrom), fav = it.user_status === "favorit";
+  const facts = [placeOf(it), it.living_area && `${fmtNum(it.living_area)} m²`, it.rooms && `${fmtNum(it.rooms)} Zimmer`].filter(Boolean).join(" · ");
+  const [cls, tag] = it.status === "inactive" ? ["gone", "Nicht mehr online"] : isNew(it) ? ["", "Neu"] : it.price_dropped && it.previous_price ? ["good", "Preis gesenkt"] : [];
+  return `<article class="offer" data-uid="${esc(it.uid)}" tabindex="0">
+    <div class="offer-photo"><span class="photo">${icon("home")}${realPhoto(it.image_url) ? `<img src="${esc(it.image_url)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}</span>
+      <div class="offer-tools"><button class="tool ${fav ? "on" : ""}" data-act="fav" aria-pressed="${fav}" aria-label="Merken" title="${fav ? "Von der Merkliste nehmen" : "Merken"}">${icon("star")}</button><button class="tool" data-act="hide" aria-label="Verwerfen" title="Verwerfen">${icon("close")}</button></div></div>
+    <div class="offer-top"><b>${fmtEur(it.price)}</b>${it.price_note ? `<small>${esc(it.price_note)}</small>` : ""}${tag ? `<span class="tag ${cls}">${tag}</span>` : ""}</div>
+    <div class="offer-facts">${esc(facts)}</div>
+    <div class="offer-title" title="${esc(it.title || "")}">${esc(it.title || "Ohne Titel")}</div>
+    <div class="offer-cover ${c.cls}">${esc(c.label)}</div>
+  </article>`;
+}
 
 /** Nur zeichnen, wenn sich etwas geändert hat: Bilder flackern nicht und nichts springt beim Lesen. */
 export function setHtml(el, html) {
@@ -94,6 +102,11 @@ export function toast(msg, ms = 2600, action = null) {
   el.classList.add("show");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove("show"), Math.max(ms, String(msg).length * 55));
+}
+
+/** Weckt den Helfer in Chrome (nur am Mac), damit er nicht erst beim nächsten Nachsehen anfängt. */
+export function wakeHelper(id) {
+  try { chrome.runtime.sendMessage(id, { art: "los" }, () => void chrome.runtime.lastError); } catch (_) { /* nicht da */ }
 }
 
 export const randomId = () => [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");

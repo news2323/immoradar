@@ -1,8 +1,8 @@
 // E-Mails und Unterlagen: Seiten „Anfragen“ und „Unterlagen“, Dateiansicht, Unterlagen im Angebot.
-import { $, $$, esc, fmtEur, fmtNum, fmtDay, fmtSize, fmtWhen, ago, count, icon, setHtml, toast, randomId } from "./util.js?v=28ada5ba30";
-import { CLOUD, api, macState, uploadFile, fileUrl } from "./cloud.js?v=28ada5ba30";
+import { $, $$, esc, fmtEur, fmtNum, fmtDay, fmtSize, fmtWhen, ago, count, icon, setHtml, toast, randomId, wakeHelper } from "./util.js?v=47c76f9f32";
+import { CLOUD, api, macState, uploadFile, fileUrl } from "./cloud.js?v=47c76f9f32";
 
-let app = {};           // Funktionen aus app.js: openDrawer, closeDrawer, refreshStats, setView
+let app = {};           // Funktionen aus app.js: openDrawer, closeDrawer, refreshStats, setView, setSub
 const later = () => (CLOUD ? (macState().on ? "Wird in den nächsten Minuten übernommen" : "Wird übernommen, sobald der Mac wieder an ist") : "Gespeichert");
 const factsOf = (it) => [it.municipality || it.city, it.living_area && `${fmtNum(it.living_area)} m²`, it.price && fmtEur(it.price)].filter(Boolean).join(" · ");
 const patch = (path, body) => api(path, { method: "PATCH", body: JSON.stringify(body) });
@@ -18,6 +18,12 @@ export const docIcon = (name) => `<span class="doc-icon ${EXT_TONE[extOf(name)] 
 const useful = (docs) => docs.filter((d) => d.kind !== "aussortiert");
 const files = (n) => count(n, "Datei", "Dateien");
 
+/** „14 Dateien zu 4 Objekten.“ */
+export function documentSummary(items) {
+  const n = items.map((it) => useful(it.documents).length).filter(Boolean);
+  return n.length ? `${files(n.reduce((a, b) => a + b, 0))} zu ${n.length} ${n.length === 1 ? "Objekt" : "Objekten"}.` : "Noch keine Dateien.";
+}
+
 /** Die angeforderten Unterlagen: was ist da, was fehlt noch? */
 function checklistHtml(docs) {
   return `<div class="checks">${kinds.filter((k) => k.wanted).map((k) => {
@@ -28,7 +34,7 @@ function checklistHtml(docs) {
 
 function docHtml(d) {
   const info = [d.year, d.pages && count(d.pages, "Seite", "Seiten"), fmtSize(d.size), fmtDay(d.added_at), d.message_id ? "" : d.added_by && `von ${d.added_by}`].filter(Boolean).join(" · ");
-  const note = d.pending ? "Wird noch übernommen" : d.online < 0 ? "Liegt nicht mehr im Ordner" : CLOUD && !d.online ? "Wird gerade hochgeladen" : "";
+  const note = d.pending ? "Wird noch übernommen" : d.online === -1 ? "Liegt nicht mehr im Ordner" : d.online === -2 ? "Bis zur Zuordnung nur auf diesem Mac" : CLOUD && !d.online ? "Wird gerade hochgeladen" : "";
   return `<div class="doc" data-doc="${esc(d.id)}">
     <button class="doc-open" data-doc-act="open">${docIcon(d.name)}<span class="row-main"><span class="row-title">${esc(d.name)}</span><span class="row-sub">${note ? `<i>${note}</i> · ` : ""}${esc(info)}</span></span></button>
     <select class="plain" data-doc-act="kind" aria-label="Art der Unterlage" title="Art ändern" ${d.pending ? "disabled" : ""}>${kinds.map((k) => `<option value="${k.key}" ${k.key === d.kind ? "selected" : ""}>${esc(k.label)}</option>`).join("")}</select>
@@ -119,7 +125,10 @@ export function bindDocs(root, reload) {
 }
 
 // ------------------------------------------------------------------ Seite „Anfragen“
-export const INQ = { beantwortet: ["Beantwortet", "ok"], offen: ["Ohne Antwort", "warn"], unzustellbar: ["Nicht zustellbar", "err"], erledigt: ["Erledigt", "idle"] };
+export const INQ = { beantwortet: ["Beantwortet", "ok"], offen: ["Ohne Antwort", "warn"], unzustellbar: ["Nicht zustellbar", "err"], erledigt: ["Erledigt", "idle"],
+  braucht_dich: ["Zu erledigen", "warn"], fehler: ["Nicht gesendet", "err"], unterwegs: ["Wird gesendet", "busy"], wartet: ["Wartet auf Versand", "busy"] };
+const CHOICES = ["beantwortet", "offen", "erledigt"];           // das darf man selbst einstellen
+export const isSent = (it) => it.channel !== "formular" || it.form_state === "gesendet";
 const MSG_KIND = { antwort: "Antwort", automatisch: "Automatische Antwort", unzustellbar: "Nicht zustellbar", eigene: "Eure Mail" };
 const inq = { items: [], filter: "alle", open: null, tab: "mails", drafts: new Map(), ids: new Map(), hidden: [] };
 try { inq.hidden = JSON.parse(localStorage.getItem("immo_fehler_weg") || "[]"); } catch (_) { /* egal */ }
@@ -130,11 +139,29 @@ export async function loadInquiries() {
     Object.assign(inq, await api("/api/inquiries"));
     kinds = inq.arten;
     renderInquiries();
+    watchHelper();
   } catch (e) { $("#post").className = "post none"; $("#inq-list").innerHTML = `<div class="empty"><h3>Konnte nicht laden</h3>${esc(e.message)}</div>`; throw e; }
+}
+
+/** Solange der Helfer arbeitet, den Stand alle paar Sekunden zeigen. */
+let watching;
+function watchHelper() {
+  clearTimeout(watching);
+  if (CLOUD || !inq.items.some((i) => i.shown_state === "unterwegs" || (i.shown_state === "wartet" && i.form_by !== "automatisch"))) return;
+  watching = setTimeout(() => { if ($("#view-anfragen").hidden) return; if (isWriting()) watchHelper(); else loadInquiries().then(app.refreshStats).catch(() => {}); }, 2500);
+}
+
+/** „2 von 5 Anbietern haben geantwortet.“ */
+export function inquirySummary(items) {
+  const sent = items.filter(isSent), n = sent.length, k = sent.filter((i) => i.messages.some((m) => m.kind === "antwort")).length;
+  if (!n) return items.length ? `${items.length === 1 ? "Eine Anfrage ist" : `${items.length} Anfragen sind`} noch nicht raus.` : "Noch niemand angeschrieben.";
+  if (n === 1) return k ? "Der Anbieter hat geantwortet." : "Ein Anbieter ist angeschrieben.";
+  return k ? `${k} von ${n} Anbietern ${k === 1 ? "hat" : "haben"} geantwortet.` : `${n} Anbieter sind angeschrieben.`;
 }
 
 export const lastOf = (it) => it.messages[it.messages.length - 1]?.received_at || it.sent_at;
 const emptyDraft = () => `Guten Tag,\n\n\n\n${inq.signatur}`;
+const toText = (it) => (it.channel === "formular" ? `über das Kontaktformular${it.portal ? ` von ${it.portal}` : ""}` : `an ${it.email}`);
 const draftOf = (uid) => inq.drafts.get(uid) ?? emptyDraft();
 export const isWriting = () => [...inq.drafts].some(([uid, text]) => uid === inq.open && text !== emptyDraft()) && document.activeElement?.id === "reply-text";
 
@@ -142,12 +169,11 @@ function mailHtml(m, it) {
   const out = m.kind === "eigene" || m.first;
   const docs = it.documents.filter((d) => d.message_id && d.message_id === m.message_id);
   const rest = m.kind === "eigene" ? m.attachments || [] : [];
-  const who = m.first ? `an ${it.email}` : out ? (m.written_by ? `geschrieben von ${m.written_by}` : `an ${it.email}`) : m.sender;
-  const face = out ? (m.written_by || inq.signatur.split("\n")[1] || "?")[0] : (m.sender || "?")[0];
+  const who = m.first ? toText(it) : out ? (m.written_by ? `geschrieben von ${m.written_by}` : `an ${it.email}`) : m.sender;
   const others = inq.items.filter((x) => x.uid !== it.uid);
   return `<article class="mail ${out ? "out" : ""}">
-    <header><span class="face" aria-hidden="true">${esc(face.toUpperCase())}</span><span class="row-main"><b>${m.first ? "Anfrage" : MSG_KIND[m.kind]}</b><span class="row-sub">${esc(who)}</span></span>
-      <time>${m.pending ? `<i>${macState().on ? "wird gleich gesendet" : "wird gesendet, sobald der Mac an ist"}</i>` : fmtWhen(m.received_at)}</time></header>
+    <header><span><b>${m.first ? "Anfrage" : MSG_KIND[m.kind]}</b><span class="row-sub">${esc(who)}</span></span>
+      <time>${m.pending ? `<i>${macState().on ? "wird gleich gesendet" : "wird gesendet, sobald der Mac an ist"}</i>` : m.first && !isSent(it) ? (it.form_state === "unklar" ? "nicht bestätigt" : "noch nicht gesendet") : fmtWhen(m.received_at)}</time></header>
     ${m.subject ? `<div class="mail-subject">${esc(m.subject)}</div>` : ""}
     <div class="desc">${esc(m.body || "")}</div>
     ${docs.length || rest.length ? `<div class="mail-files">${docs.map((d) => `<span data-doc="${esc(d.id)}"><button class="file-chip" data-doc-act="open">${docIcon(d.name)}<span>${esc(d.name)}</span></button></span>`).join("")}${rest.map((n) => `<span class="file-chip">${docIcon(n)}<span>${esc(n)}</span></span>`).join("")}</div>` : ""}
@@ -155,9 +181,9 @@ function mailHtml(m, it) {
       ${m.links.filter((l) => /^https?:\/\//i.test(l.url)).map((l) => `<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" title="${esc(l.url)}">${esc(l.host)}</a>`).join(", ")}</div>` : ""}
     ${m.skipped?.length ? `<p class="hint">Nicht gespeichert: ${esc(m.skipped.join("; "))}</p>` : ""}
     ${m.spam ? '<div class="hint-box"><b>Lag im Spam-Ordner.</b> Öffne Anhänge und Links nur, wenn du den Absender kennst.</div>' : ""}
-    ${m.unsure ? `<div class="hint-box"><b>Gehört diese Mail zu diesem Objekt?</b> Sie wurde nur über den Absender zugeordnet.
+    ${m.unsure ? `<div class="hint-box"><b>Gehört diese Mail zu diesem Objekt?</b> ${m.unsure === 2 ? "Sie nennt den Ort und klingt nach einer Antwort, aber weder Nummer noch Titel. Bis du sie zuordnest, ist sie nur hier auf dem Mac zu sehen." : "Sicher zuordnen ließ sie sich nicht."}
       <div class="actions wrap"><button class="btn btn-primary small" data-assign="${esc(it.uid)}" data-message="${esc(m.message_id)}">Ja, passt</button>
-      ${others.length ? `<select data-move="${esc(m.message_id)}" aria-label="Anderem Objekt zuordnen"><option value="">Anderes Objekt …</option>${others.map((x) => `<option value="${esc(x.uid)}">${esc(x.title)}</option>`).join("")}</select>` : ""}</div></div>` : ""}
+      ${others.length ? `<select data-move="${esc(m.message_id)}" aria-label="Anderem Objekt zuordnen"><option value="">Anderes Objekt …</option>${others.map((x) => `<option value="${esc(x.uid)}">${esc(x.title)}</option>`).join("")}</select>` : ""}<button class="btn small" data-dismiss="${esc(m.message_id)}">Zu keinem</button></div></div>` : ""}
   </article>`;
 }
 
@@ -170,6 +196,35 @@ function rowHtml(it) {
   </button>`;
 }
 
+/** Formular-Anfrage, die noch nicht sicher raus ist: was los ist und was man tun kann. */
+function askHtml(it) {
+  if (isSent(it) || it.state) return "";
+  const s = it.form_state, helper = !CLOUD && inq.helfer?.verbunden, button = (how, label, main) => `<button class="btn ${main ? "btn-primary" : ""}" data-form="${how}">${label}</button>`;
+  const listing = `<a class="btn" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Zum Inserat</a>`, back = button("abbrechen", "Zurückziehen");
+  const again = helper ? button("nochmal", s === "fehler" ? "Nochmal versuchen" : it.form_mode === "senden" ? "Öffnen und senden" : "Formular öffnen", true) : `${listing}<button class="btn" data-copy-text>Text kopieren</button>`;
+  const [title, text, buttons] = {
+    wartet: ["Wartet auf den Versand.", it.form_by === "automatisch" ? "Der Helfer schickt die Anfragen nacheinander ab, solange Chrome auf dem Mac offen ist." : helper || CLOUD ? "Der Helfer in Chrome öffnet gleich das Inserat." : "Der Helfer meldet sich gerade nicht. Ist Chrome offen?", back],
+    laeuft: ["Das Formular wird ausgefüllt.", "Der Helfer arbeitet gerade in Chrome.", ""],
+    sendet: ["Die Anfrage wird gesendet.", "Der Helfer wartet auf die Bestätigung des Portals.", ""],
+    unklar: ["Ist die Anfrage angekommen?", `${it.form_note || ""} Sieh beim Portal oder in deinem Postfach nach, ob eine Bestätigung da ist.`, button("gesendet", "Ja, ist raus", true) + (helper ? button("nochmal", "Nein, nochmal senden") : listing) + back],
+    braucht_dich: CLOUD ? ["Hier geht es von Hand weiter.", `Am Mac steht: „${it.form_note || ""}“ Du kannst die Anfrage auch selbst im Inserat stellen und hier abhaken.`, again + button("gesendet", "Ist gesendet") + back]
+      : ["Hier bist du dran.", it.form_note || "", again + button("gesendet", "Ist gesendet") + back],
+    fehler: ["Die Anfrage ging nicht raus.", it.form_note || "", again + button("gesendet", "Habe ich selbst gesendet") + back],
+  }[s] || ["", "", ""];
+  return title ? `<div class="ask"><h3>${title}</h3><p>${esc(text)}</p>${buttons ? `<div class="actions wrap">${buttons}</div>` : ""}</div>` : "";
+}
+
+const composerHtml = (it) => (it.reply_address ? `<div class="composer"><label for="reply-text">Antwort an <b>${esc(it.reply_address)}</b></label>
+      <textarea id="reply-text" rows="9">${esc(draftOf(it.uid))}</textarea>
+      <div class="actions"><span class="hint">Geht genau so raus, im Namen von ${esc(inq.signatur.split("\n")[1] || "")} und im selben E-Mail-Verlauf.</span><button class="btn btn-primary" id="reply-send">Antwort senden</button></div></div>`
+  : isSent(it) ? '<p class="hint after">Sobald der Anbieter per E-Mail antwortet, steht das hier und ihr könnt zurückschreiben.</p>' : "");
+
+function stateSelect(it) {
+  if (!isSent(it) && !it.state) return `<span class="status ${INQ[it.shown_state][1]}">${INQ[it.shown_state][0]}</span>`;
+  const own = [...(CHOICES.includes(it.shown_state) ? [] : [it.shown_state]), ...CHOICES];
+  return `<select data-state aria-label="Status der Anfrage" title="Status ändern">${[...own.map((k) => [k, INQ[k][0]]), ["auto", "Automatisch erkennen"]].map(([k, l]) => `<option value="${k}" ${it.shown_state === k ? "selected" : ""}>${l}</option>`).join("")}</select>`;
+}
+
 function detailHtml(it) {
   const mails = [{ first: true, kind: "eigene", received_at: it.sent_at, subject: it.subject, body: it.body }, ...it.messages];
   const tab = (key, label, n) => `<button class="seg ${inq.tab === key ? "on" : ""}" role="tab" aria-selected="${inq.tab === key}" data-tab="${key}">${label}<small>${n}</small></button>`;
@@ -179,25 +234,22 @@ function detailHtml(it) {
       <p class="row-sub">${esc(factsOf(it))} · <button class="link" data-open-listing>Zum Objekt</button> · <a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Zum Inserat</a></p>
       <div class="inq-tools">
         <div class="segments" role="tablist">${tab("mails", "E-Mails", mails.length)}${tab("docs", "Unterlagen", useful(it.documents).length)}</div>
-        <select data-state aria-label="Status der Anfrage" title="Status ändern">${Object.entries({ ...INQ, auto: ["Automatisch erkennen"] }).filter(([k]) => k !== "unzustellbar" || it.shown_state === k).map(([k, [l]]) => `<option value="${k}" ${it.shown_state === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+        ${stateSelect(it)}
       </div>
     </div>
-    ${inq.tab === "docs" ? docsHtml(it.uid, it.documents) : `<div class="mails">${mails.map((m) => mailHtml(m, it)).join("")}</div>
-    <div class="composer"><label for="reply-text">Antwort an <b>${esc(it.reply_address)}</b></label>
-      <textarea id="reply-text" rows="9">${esc(draftOf(it.uid))}</textarea>
-      <div class="actions"><span class="hint">Geht genau so raus, im Namen von ${esc(inq.signatur.split("\n")[1] || "")} und im selben E-Mail-Verlauf.</span><button class="btn btn-primary" id="reply-send">Antwort senden</button></div></div>`}`;
+    ${inq.tab === "docs" ? docsHtml(it.uid, it.documents) : `${askHtml(it)}<div class="mails">${mails.map((m) => mailHtml(m, it)).join("")}</div>${composerHtml(it)}`}`;
 }
 
-const HOW = [["mail", "Anschreiben", "ImmoRadar bittet die Anbieter der passenden Wohnungen um alle Unterlagen, je Objekt einmal."],
-  ["clock", "Antworten", "Antworten erscheinen hier von selbst, mit Status. Ihr könnt beide direkt zurückschreiben."],
-  ["folder", "Unterlagen", "PDFs werden nach Art sortiert, auf dem Mac gespeichert und sind für euch beide online sichtbar."]];
+const HOW = [["Anschreiben", "ImmoRadar bittet die Anbieter der passenden Wohnungen um alle Unterlagen, per E-Mail oder über das Kontaktformular."],
+  ["Antworten", "Antworten erscheinen hier von selbst. Ihr könnt beide direkt zurückschreiben."],
+  ["Unterlagen", "PDFs werden nach Art sortiert, auf dem Mac gespeichert und sind für euch beide online sichtbar."]];
 
 function renderInquiries() {
   const n = (f) => inq.items.filter((i) => f === "alle" || i.shown_state === f).length;
   const filters = [["alle", "Alle"], ...Object.entries(INQ).map(([k, v]) => [k, v[0]])].filter(([k]) => k === "alle" || k === inq.filter || n(k));
   $("#inq-filter").hidden = !inq.items.length;
-  setHtml($("#inq-filter"), filters.map(([k, l]) => `<button class="seg ${inq.filter === k ? "on" : ""}" data-filter="${k}" aria-pressed="${inq.filter === k}">${l}<small>${n(k)}</small></button>`).join(""));
-  setHtml($("#inq-auto"), `<span class="status ${inq.auto ? "ok" : "idle"}">Automatischer Versand ist ${inq.auto ? "an" : "aus"}</span>`);
+  setHtml($("#inq-filter"), filters.map(([k, l]) => `<button class="pill ${inq.filter === k ? "on" : ""}" data-filter="${k}" aria-pressed="${inq.filter === k}">${l}<small>${n(k)}</small></button>`).join(""));
+  app.setSub("anfragen", inquirySummary(inq.items));
   setHtml($("#inq-errors"), openErrors(inq.fehler).map((f) => `<div class="notice err"><span><b>Nicht ausgeführt${f.person ? ` (${esc(f.person)}, ${ago(f.at)})` : ""}:</b> ${esc(f.note)}${f.title ? ` – ${esc(f.title)}` : ""}</span><button class="btn small" data-hide="${esc(f.id)}">Verstanden</button></div>`).join(""));
   const items = inq.items.filter((i) => inq.filter === "alle" || i.shown_state === inq.filter).sort((a, b) => (lastOf(a) < lastOf(b) ? 1 : -1));
   $("#post").classList.toggle("none", !items.length);
@@ -205,8 +257,8 @@ function renderInquiries() {
   if (!inq.open && items.length && !items[0].unseen && matchMedia("(min-width: 1001px)").matches) inq.open = items[0].uid;
   $("#inq-list").innerHTML = items.length ? items.map(rowHtml).join("") : inq.items.length
     ? '<div class="empty"><h3>Nichts in dieser Auswahl</h3></div>'
-    : `<div class="how"><h2>Noch niemand angeschrieben</h2><p>${inq.auto ? "Nach der nächsten Suche stehen hier die angeschriebenen Objekte." : "Der automatische Versand ist aus. Sobald er freigegeben ist, läuft es so:"}</p>
-      <ol>${HOW.map(([ic, title, text]) => `<li><span class="badge-icon blue">${icon(ic)}</span><b>${title}</b><span>${text}</span></li>`).join("")}</ol></div>`;
+    : `<div class="how"><h2>So läuft es ab.</h2><p>${inq.auto ? "Nach der nächsten täglichen Suche stehen hier die ersten Objekte." : "Das automatische Versenden ist noch aus."}</p>
+      <ol>${HOW.map(([title, text]) => `<li><b>${title}</b><span>${text}</span></li>`).join("")}</ol></div>`;
   renderDetail();
 }
 
@@ -214,13 +266,14 @@ function renderDetail() {
   const it = inq.items.find((x) => x.uid === inq.open);
   $("#post").classList.toggle("open", !!it);
   $$("#inq-list .inq-row").forEach((r) => r.classList.toggle("on", r.dataset.uid === inq.open));
-  if (!it) { $("#inq-detail").innerHTML = inq.items.length ? '<div class="empty">Wähle links ein Objekt aus.</div>' : ""; $("#inq-detail").dataset.uid = ""; return; }
+  if (!it) { $("#inq-detail").innerHTML = inq.items.length ? '<p class="hint">Wähle links ein Objekt aus.</p>' : ""; $("#inq-detail").dataset.uid = ""; return; }
   remember(it.documents);
   const box = $("#inq-detail"), old = $("#reply-text"), focus = old && document.activeElement === old ? [old.selectionStart, old.selectionEnd] : null;
-  const same = box.dataset.uid === it.uid && box.dataset.tab === inq.tab, top = box.scrollTop;
+  const same = box.dataset.uid === it.uid && box.dataset.tab === inq.tab;
   box.innerHTML = detailHtml(it);
   Object.assign(box.dataset, { uid: it.uid, tab: inq.tab });
-  box.scrollTop = same ? top : 0;
+  const top = $("#post").getBoundingClientRect().top - 72;
+  if (!same && top < 0) window.scrollBy(0, top);           // beim Wechsel wieder an den Anfang
   if (focus && same && $("#reply-text")) { $("#reply-text").focus(); $("#reply-text").setSelectionRange(...focus); }
 }
 
@@ -239,6 +292,19 @@ export async function showInquiry(uid) {
   inq.open = uid;
   app.closeDrawer();
   app.setView("anfragen");
+}
+
+const FORM_DONE = { gesendet: "Als gesendet vermerkt", nochmal: "Der Helfer öffnet das Inserat in Chrome", abbrechen: "Zurückgezogen. Für diese Wohnung fragt ImmoRadar nicht mehr von selbst an." };
+async function changeForm(it, how, btn) {
+  if (how === "abbrechen" && !confirm("Diese Anfrage zurückziehen? Sie wird dann nicht gesendet.")) return;
+  btn.disabled = true;
+  try {
+    await api(`/api/inquiries/${encodeURIComponent(it.uid)}/formular`, { method: "POST", body: JSON.stringify({ wie: how }) });
+    if (how === "nochmal") wakeHelper(inq.helfer?.kennung);
+    toast(CLOUD ? later() : FORM_DONE[how], 4000);
+  } catch (e) { toast(e.message, 6000); }
+  await loadInquiries();
+  app.refreshStats();
 }
 
 async function sendReply() {
@@ -283,6 +349,7 @@ function renderDocuments() {
   if (!lib.touched && items.length) lib.open = new Set(items.filter((i) => i.documents.length).slice(0, 3).map((i) => i.uid));
   const searching = lib.kind || words.length, wanted = kinds.filter((k) => k.wanted);
   $("#doc-bar").hidden = !all.length;
+  app.setSub("unterlagen", documentSummary(lib.items));
   $("#doc-list").innerHTML = items.map((it) => {
     const n = useful(it.documents).length, there = wanted.filter((k) => it.documents.some((d) => d.kind === k.key)).length;
     return `<details class="object" data-uid="${esc(it.uid)}" ${searching || lib.open.has(it.uid) ? "open" : ""}>
@@ -291,7 +358,7 @@ function renderDocuments() {
       <div class="object-body">${docsHtml(it.uid, it.docs)}
         <div class="actions wrap"><button class="link" data-open-listing>Zum Objekt</button>${it.sent_at ? '<button class="link" data-open-mails>E-Mails ansehen</button>' : ""}</div></div></details>`;
   }).join("") || (lib.items.length ? '<div class="empty"><h3>Nichts gefunden</h3></div>'
-    : '<div class="empty"><h3>Noch keine Unterlagen</h3>Sobald ein Anbieter antwortet, werden seine Anhänge hier nach Art sortiert.<br>Eigene Dateien könnt ihr in jedem Angebot unter „Unterlagen“ hinzufügen.</div>');
+    : '<div class="empty"><h3>Hier landet, was die Anbieter schicken.</h3>PDFs werden von selbst nach Objekt und Art sortiert.<br>Eigene Dateien könnt ihr in jedem Angebot hinzufügen.</div>');
 }
 
 // ------------------------------------------------------------------ Unterlagen im Angebot
@@ -336,7 +403,11 @@ export function initPost(functions) {
     const tab = t.closest("button[data-tab]")?.dataset.tab;
     if (tab) { inq.tab = tab; renderDetail(); return; }
     if (t.dataset.assign) run(() => patch("/api/messages", { message_id: t.dataset.message, uid: t.dataset.assign }), "Zuordnung bestätigt");
+    if (t.dataset.dismiss && confirm("Diese Mail aus ImmoRadar nehmen? Im Postfach bleibt sie. Anhänge kommen in den Ordner „Nicht zugeordnet“.")) run(() => patch("/api/messages", { message_id: t.dataset.dismiss, uid: "" }), CLOUD ? later() : "Entfernt");
     if (t.id === "reply-send") sendReply();
+    const it = inq.items.find((x) => x.uid === uid);
+    if (t.dataset.form) changeForm(it, t.dataset.form, t);
+    if ("copyText" in t.dataset) navigator.clipboard.writeText(it.body).then(() => toast("Text kopiert"), () => toast("Kopieren ging nicht"));
   });
   box.addEventListener("change", (e) => {
     const { move } = e.target.dataset;

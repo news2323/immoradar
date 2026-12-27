@@ -3,7 +3,7 @@
 //   online   verschlüsselte Dateien aus dem privaten Daten-Repo auf GitHub. Entschlüsselt wird erst hier im Browser.
 // Änderungen im Online-Dashboard werden als verschlüsselte Dateien unter aktionen/ abgelegt; der Mac führt sie aus
 // (jede Minute, solange er an ist). Bis dahin zeigt das Dashboard sie schon als „ausstehend“ an.
-import { esc, randomId } from "./util.js?v=28ada5ba30";
+import { esc, randomId } from "./util.js?v=47c76f9f32";
 
 export const CLOUD = document.documentElement.hasAttribute("data-online");
 export const MAX_FILE = 60 * 1024 * 1024;
@@ -180,10 +180,16 @@ function apply(a) {
   } else if (a.art === "anfrage" && q) {
     q.state = a.state === "auto" ? null : a.state;
     q.shown_state = q.state || q.auto_state;
+  } else if (a.art === "formular" && q) {
+    if (a.wie === "abbrechen") view.anfragen = view.anfragen.filter((x) => x !== q);
+    else if (a.wie === "gesendet") { Object.assign(q, { form_state: "gesendet", form_note: null, auto_state: "offen" }); q.shown_state = q.state || q.auto_state; }
   } else if (a.art === "gelesen" && q) {
     q.messages.forEach((m) => { if (!m.seen_by.includes(a.person)) m.seen_by.push(a.person); });
   } else if (a.art === "antwort" && q) {
     q.messages.push({ message_id: `aktion:${a.id}`, kind: "eigene", pending: true, body: a.text, subject: "", sender: "", received_at: a.am, written_by: a.person, seen_by: [], attachments: [], links: [], skipped: [] });
+  } else if (a.art === "zuordnung" && !a.uid) {
+    for (const x of view.anfragen) x.messages = x.messages.filter((m) => m.message_id !== a.message_id);
+    for (const x of [...view.anfragen, ...view.unterlagen]) x.documents = x.documents.filter((d) => d.message_id !== a.message_id);
   } else if (a.art === "zuordnung") {
     for (const from of view.anfragen) {
       const i = from.messages.findIndex((m) => m.message_id === a.message_id);
@@ -336,6 +342,7 @@ async function cloudApi(path, opts = {}) {
       return { items: view.anfragen.map((q) => ({ ...q, unseen: unseenOf(q) })), auto: view.auto, signatur: view.signatur, arten: view.arten, ich: session.name, fehler: view.fehler };
     }
     if (last === "check") return act({ art: "pruefen" });
+    if (last === "formular") return act({ art: "formular", uid: parts[1], wie: body.wie });
     if (last === "reply") return act({ art: "antwort", uid: parts[1], text: body.text }, body.id);
     if (body.state) return act({ art: "anfrage", uid: parts[1], state: body.state });
     if (body.seen) return act({ art: "gelesen", uid: parts[1] });
