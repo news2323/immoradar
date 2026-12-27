@@ -1,6 +1,6 @@
 // E-Mails und Unterlagen: Seiten „Anfragen“ und „Unterlagen“, Dateiansicht, Unterlagen im Angebot.
-import { $, $$, esc, fmtEur, fmtNum, fmtDay, fmtSize, fmtWhen, ago, count, icon, setHtml, toast, randomId, wakeHelper } from "./util.js?v=47c76f9f32";
-import { CLOUD, api, macState, uploadFile, fileUrl } from "./cloud.js?v=47c76f9f32";
+import { $, $$, esc, fmtEur, fmtNum, fmtDay, fmtSize, fmtWhen, ago, count, icon, setHtml, toast, randomId, wakeHelper, offState } from "./util.js?v=ef6c3a1de3";
+import { CLOUD, api, macState, uploadFile, fileUrl } from "./cloud.js?v=ef6c3a1de3";
 
 let app = {};           // Funktionen aus app.js: openDrawer, closeDrawer, refreshStats, setView, setSub
 const later = () => (CLOUD ? (macState().on ? "Wird in den nächsten Minuten übernommen" : "Wird übernommen, sobald der Mac wieder an ist") : "Gespeichert");
@@ -191,7 +191,7 @@ function rowHtml(it) {
   const [label, cls] = INQ[it.shown_state], docs = useful(it.documents).length;
   return `<button class="inq-row ${it.uid === inq.open ? "on" : ""} ${it.unseen ? "unread" : ""}" data-uid="${esc(it.uid)}">
     <span class="inq-top"><span class="inq-title">${it.unseen ? '<i class="unread-dot" title="Ungelesen"></i>' : ""}${esc(it.title)}</span><time>${ago(lastOf(it))}</time></span>
-    <span class="row-sub">${esc(factsOf(it))}${it.listing_status !== "active" ? " · nicht mehr online" : ""}</span>
+    <span class="row-sub">${esc(factsOf(it))}${offState(it.listing_status) ? ` · ${offState(it.listing_status)}` : ""}</span>
     <span class="row-sub"><span class="status ${cls}">${label}</span>${docs ? ` · ${files(docs)}` : ""}</span>
   </button>`;
 }

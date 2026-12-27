@@ -1,9 +1,9 @@
 // ImmoRadar Dashboard – ohne Build-Schritt, reines ES-Modul.
 // Derselbe Code läuft am Mac und online; woher die Daten kommen, regelt cloud.js.
-import { $, $$, esc, fmtEur, fmtNum, pct, count, ago, fmtDate, fmtWhen, icon, setHtml, toast, placeOf, realPhoto, keyword, coverOf, isNew, offerHtml, shownOffers } from "./util.js?v=47c76f9f32";
-import { CLOUD, api, refresh, macState, person, logout, NeedLogin, showLogin } from "./cloud.js?v=47c76f9f32";
-import { initPost, loadInquiries, loadDocuments, drawerDocs, closeViewer, isWriting } from "./post.js?v=47c76f9f32";
-import { initStart, loadStart, renderNumbers, countsOf, topLabel, troubleOf } from "./start.js?v=47c76f9f32";
+import { $, $$, esc, fmtEur, fmtNum, pct, count, ago, fmtDate, fmtWhen, icon, setHtml, toast, placeOf, realPhoto, keyword, coverOf, isNew, offState, offerHtml, shownOffers } from "./util.js?v=ef6c3a1de3";
+import { CLOUD, api, refresh, macState, person, logout, NeedLogin, showLogin } from "./cloud.js?v=ef6c3a1de3";
+import { initPost, loadInquiries, loadDocuments, drawerDocs, closeViewer, isWriting } from "./post.js?v=ef6c3a1de3";
+import { initStart, loadStart, renderNumbers, countsOf, topLabel, troubleOf } from "./start.js?v=ef6c3a1de3";
 
 let online = null, send = null;         // Seiten „Online-Zugang“ und „Anfragen versenden“, gibt es nur am Mac
 let first = null;                       // die ersten Zahlen; bis sie da sind, stehen Platzhalter auf der Seite
@@ -121,6 +121,7 @@ function renderGroups() {
   if (!s) return;
   const n = countsOf(s);
   const groups = [["", "Alle", s.active], ["top", topLabel(s), n.top], ["near", "Knapp dran", n.near], ["new", "Neu", n.new], ["dropped", "Preis gesenkt", n.dropped]];
+  if (!CLOUD && s.out) groups.push(["out", "Aussortiert", s.out]);
   setHtml($("#f-group"), groups.map(([key, label, k]) => `<button class="pill ${state.filters.group === key ? "on" : ""}" data-group="${key}" aria-pressed="${state.filters.group === key}">${label}<small>${(k ?? 0).toLocaleString("de-DE")}</small></button>`).join(""));
 }
 
@@ -180,7 +181,7 @@ function renderList() {
 function marksHtml(it) {
   const auction = it.extra?.auction;
   return [
-    it.status === "inactive" && ["warn", "Nicht mehr online"],
+    offState(it.status) && ["warn", offState(it.status)[0].toUpperCase() + offState(it.status).slice(1)],
     isNew(it) && ["new", "Neu"],
     it.price_dropped && it.previous_price && ["good", `Preis gesenkt, vorher ${fmtEur(it.previous_price)}`],
     auction && ["warn", "Versteigerung"],
@@ -264,7 +265,6 @@ function verdictOf(qc) {
   const gap = fmtEur(Math.abs(qc.gap_month));
   if (qc.ratio == null) return "Keine Miete bekannt, deshalb nicht berechenbar.";
   if (qc.passes) return `Die Rechnung geht auf. Die Miete liegt im Monat <b>${gap}</b> über den Kosten.`;
-  if (qc.math_passes) return `Rechnerisch ginge es auf. Vorher klären: <b>${esc(qc.blocked_by.map(keyword).join(", "))}</b>.`;
   return `Die Rechnung geht nicht auf. Im Monat fehlen <b>${gap}</b>.${qc.break_even_price ? ` Sie geht auf bis zu einem Angebotspreis von <b>${fmtEur(qc.break_even_price)}</b>.` : ""}`;
 }
 
@@ -275,7 +275,7 @@ function checkPanel(it) {
   const de = (v) => String(v).replace(".", ","), share = (v) => `${de(+(v * 100).toFixed(2))} %`, month = (v) => `${fmtEur(v)} / Mon.`;
   const kind = qc.rent_basis_kind === "ist" ? "Kaltmiete laut Inserat" : qc.rent_estimated_from_neighbour ? "Kaltmiete, geschätzt" : "Kaltmiete laut Mietspiegel";
   const max = Math.max(qc.rent_net || 0, qc.cost_month || 0) || 1;
-  const mentioned = [...new Set((qc.warnings || []).filter((w) => w === "zum ausbau" || !w.includes(" ")).map(keyword))];
+  const mentioned = (qc.warnings || []).map(keyword);
   const bar = (label, v, cls) => `<div class="compare ${cls}"><span>${label}</span><b>${month(v)}</b><i><i style="width:${Math.max(1, Math.round((v / max) * 100))}%"></i></i></div>`;
   const notes = [
     qc.rent_market ? `Vergleichsmiete ${fmtNum(qc.rent_market_sqm)} €/m² = ${fmtEur(qc.rent_market)} im Monat (${qc.rent_source_url ? `<a href="${esc(qc.rent_source_url)}" target="_blank" rel="noopener">${esc(qc.rent_source)}</a>` : esc(qc.rent_source || "")}, Baujahr ${qc.rent_year}${qc.rent_year_assumed ? " angenommen, steht nicht im Inserat" : ""}).` : "Für diesen Ort liegt keine Vergleichsmiete vor.",
@@ -287,6 +287,7 @@ function checkPanel(it) {
     <h3>Rechnung</h3>
     <div class="check-top ${c.cls}">${c.percent == null ? "" : `<span class="check-num">${c.percent} %</span>`}<p>${verdictOf(qc)}</p></div>
     ${qc.rent_net != null ? bar("Miete nach Ausfallwagnis", qc.rent_net, `rent ${c.cls}`) + bar("Kosten", qc.cost_month, "") : ""}
+    ${qc.rent_note ? `<p class="caution"><b>Vor dem Kauf prüfen:</b> ${esc(qc.rent_note)}.</p>` : ""}
     ${mentioned.length ? `<p class="caution"><b>Im Inserat erwähnt:</b> ${esc(mentioned.join(", "))}</p>` : ""}
     <details class="fold" data-fold="rechnung" ${remembered.get("immo_rechnung") === "1" ? "open" : ""}><summary>So wird gerechnet${icon("chevron")}</summary>
       ${lineHtml(`Kaufpreis − ${Math.round(p.verhandlung * 100)} % Verhandlung`, fmtEur(qc.price_negotiated))}
@@ -349,6 +350,8 @@ function drawerHtml(it) {
     ${imgs.length ? `<div class="gallery-box"><div class="gallery" id="gallery">${imgs.map((src) => `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">`).join("")}</div>
       ${imgs.length > 1 ? `<button class="turn prev" data-turn="-1" aria-label="Voriges Bild">${icon("chevron")}</button><button class="turn next" data-turn="1" aria-label="Nächstes Bild">${icon("chevron")}</button>` : ""}</div>` : ""}
     <div class="title-block"><h2>${esc(it.title)}</h2><p>${esc(place)}</p><div class="marks">${marksHtml(it)}</div></div>
+    ${it.out_reason ? `<section class="panel out-note"><p class="caution"><b>${it.status === "aussortiert" ? "Aussortiert" : "Vorsicht"}:</b> ${esc(it.out_reason)}</p>
+      ${CLOUD ? "" : `<button class="btn" id="btn-keep">${it.status === "aussortiert" ? "Doch behalten" : "Wieder aussortieren"}</button>`}</section>` : ""}
     <div class="figures">${figures.map(([k, v, note]) => `<div><span>${k}</span><b>${v}</b>${note ? `<small>${esc(note)}</small>` : ""}</div>`).join("")}</div>
     ${checkPanel(it)}
     <section class="panel"><h3>Euer Stand</h3>
@@ -376,6 +379,14 @@ function bindDrawer(it) {
     updateCard(uid);
   }));
   send?.inquiryPanel(it).catch(problem);
+  if ($("#btn-keep")) $("#btn-keep").onclick = async () => {
+    const keep = it.status === "aussortiert";
+    await api(`/api/listings/${encodeURIComponent(uid)}`, { method: "PATCH", body: JSON.stringify({ keep }) });
+    toast(keep ? "Steht wieder bei den Angeboten" : "Wieder aussortiert");
+    closeDrawer();
+    refreshStats();
+    if (VIEWS[state.view].section === "angebote") loadListings(true); else showStart().catch(problem);
+  };
   let timer;
   $("#notes").oninput = (e) => {
     clearTimeout(timer);

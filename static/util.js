@@ -51,16 +51,17 @@ export const chevron = `<span class="chev">${icon("chevron")}</span>`;
 export const placeOf = (it) => it.municipality || it.city || "Ort unbekannt";
 export const isNew = (it) => Date.now() - new Date(it.first_seen).getTime() < 86400e3;
 export const realPhoto = (url) => !!url && !/placeholder/i.test(url);       // manche Portale liefern ein „kein Foto“-Bild
-/** Stichwörter aus dem Inserat stehen klein in den Einstellungen: „nießbrauch“ → „Nießbrauch“, „zum ausbau“ → „zum Ausbau“ */
-export const keyword = (w) => ({ niessbrauch: "Nießbrauch", "zum ausbau": "zum Ausbau" }[w] || (/ |bedürftig$|^unausgebaut$/.test(w) ? w : w[0].toUpperCase() + w.slice(1)));
+/** Stichwörter aus dem Inserat stehen klein in den Einstellungen: „rohbau“ → „Rohbau“ */
+export const keyword = (w) => (/bedürftig$/.test(w) ? w : w[0].toUpperCase() + w.slice(1));
+/** Zustand des Inserats, wenn es nicht (mehr) in der normalen Liste steht. */
+export const offState = (status) => (status === "active" ? "" : status === "aussortiert" ? "aussortiert" : "nicht mehr online");
 
 /** Wie weit die Miete die Kosten deckt: Farbe, Prozent und ein Satz dazu. */
 export function coverOf(it, nearFrom = 0.8) {
   const qc = it.quickcheck;
   if (!qc || qc.ratio == null) return { cls: "none", percent: null, label: "Keine Miete bekannt" };
   const percent = qc.passes ? Math.round(qc.ratio * 100) : Math.floor(qc.ratio * 100), label = `Miete deckt ${percent} % der Kosten`;
-  if (qc.passes) return { cls: "pass", percent, label };
-  if (qc.math_passes) return { cls: "near", percent, label: `Erst klären: ${keyword((qc.blocked_by || [])[0] || "Angaben im Inserat")}` };
+  if (qc.passes) return { cls: "pass", percent, label: qc.rent_high ? `${label}, hohe Miete` : label };
   return { cls: qc.ratio >= nearFrom ? "near" : "low", percent, label };
 }
 
@@ -70,14 +71,15 @@ export function offerHtml(it, nearFrom) {
   shownOffers.set(it.uid, it);
   const c = coverOf(it, nearFrom), fav = it.user_status === "favorit";
   const facts = [placeOf(it), it.living_area && `${fmtNum(it.living_area)} m²`, it.rooms && `${fmtNum(it.rooms)} Zimmer`].filter(Boolean).join(" · ");
-  const [cls, tag] = it.status === "inactive" ? ["gone", "Nicht mehr online"] : isNew(it) ? ["", "Neu"] : it.price_dropped && it.previous_price ? ["good", "Preis gesenkt"] : [];
+  const off = offState(it.status), out = it.status === "aussortiert";
+  const [cls, tag] = off ? ["gone", off[0].toUpperCase() + off.slice(1)] : isNew(it) ? ["", "Neu"] : it.price_dropped && it.previous_price ? ["good", "Preis gesenkt"] : [];
   return `<article class="offer" data-uid="${esc(it.uid)}" tabindex="0">
     <div class="offer-photo"><span class="photo">${icon("home")}${realPhoto(it.image_url) ? `<img src="${esc(it.image_url)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}</span>
       <div class="offer-tools"><button class="tool ${fav ? "on" : ""}" data-act="fav" aria-pressed="${fav}" aria-label="Merken" title="${fav ? "Von der Merkliste nehmen" : "Merken"}">${icon("star")}</button><button class="tool" data-act="hide" aria-label="Verwerfen" title="Verwerfen">${icon("close")}</button></div></div>
     <div class="offer-top"><b>${fmtEur(it.price)}</b>${it.price_note ? `<small>${esc(it.price_note)}</small>` : ""}${tag ? `<span class="tag ${cls}">${tag}</span>` : ""}</div>
     <div class="offer-facts">${esc(facts)}</div>
     <div class="offer-title" title="${esc(it.title || "")}">${esc(it.title || "Ohne Titel")}</div>
-    <div class="offer-cover ${c.cls}">${esc(c.label)}</div>
+    <div class="offer-cover ${out ? "none" : c.cls}">${esc(out ? it.out_reason : c.label)}</div>
   </article>`;
 }
 
