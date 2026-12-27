@@ -1,0 +1,399 @@
+// Woher das Dashboard seine Daten hat:
+//   am Mac   direkt von der API des Servers (/api/…)
+//   online   verschlüsselte Dateien aus dem privaten Daten-Repo auf GitHub. Entschlüsselt wird erst hier im Browser.
+// Änderungen im Online-Dashboard werden als verschlüsselte Dateien unter aktionen/ abgelegt; der Mac führt sie aus
+// (jede Minute, solange er an ist). Bis dahin zeigt das Dashboard sie schon als „ausstehend“ an.
+import { esc, randomId } from "./util.js?v=2e2dd57903";
+
+export const CLOUD = document.documentElement.hasAttribute("data-online");
+export const MAX_FILE = 60 * 1024 * 1024;
+const PART = 8 * 1024 * 1024;
+const KEY = "immoradar_zugang";
+const MAGIC = [0x49, 0x52, 0x31, 0];            // „IR1“
+
+export class NeedLogin extends Error {}
+
+// ------------------------------------------------------------- am Mac
+async function localApi(path, opts = {}) {
+  const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  if (!res.ok) {
+    let msg = `Fehler ${res.status}`;
+    try { msg = (await res.json()).detail || msg; } catch (_) { /* keine Meldung dabei */ }
+    throw new Error(typeof msg === "string" ? msg : `Fehler ${res.status}`);
+  }
+  return res.json();
+}
+
+export const api = (path, opts) => (CLOUD ? cloudApi(path, opts) : localApi(path, opts));
+
+// ---------------------------------------------------- Verschlüsselung
+const enc = new TextEncoder(), dec = new TextDecoder();
+const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const toB64 = (bytes) => new Promise((ok, fail) => {
+  const r = new FileReader();
+  r.onload = () => ok(r.result.slice(r.result.indexOf(",") + 1));
+  r.onerror = () => fail(new Error("Datei nicht lesbar"));
+  r.readAsDataURL(new Blob([bytes]));
+});
+
+let session = null, dataKey = null;
+for (const store of CLOUD ? [localStorage, sessionStorage] : []) {
+  try { session = session || JSON.parse(store.getItem(KEY) || "null"); } catch (_) { /* unlesbar = nicht angemeldet */ }
+}
+export const person = () => session?.name || "";
+
+async function aes() {
+  if (!dataKey) dataKey = await crypto.subtle.importKey("raw", fromB64(session.key), "AES-GCM", false, ["encrypt", "decrypt"]);
+  return dataKey;
+}
+
+async function unseal(path, buf) {
+  const b = new Uint8Array(buf);
+  if (!MAGIC.every((x, i) => b[i] === x)) throw new Error("Unbekanntes Dateiformat");
+  try {
+    return await crypto.subtle.decrypt({ name: "AES-GCM", iv: b.subarray(4, 16), additionalData: enc.encode(path) }, await aes(), b.subarray(16));
+  } catch (_) {
+    throw new NeedLogin("Die Zugänge wurden erneuert. Bitte mit dem neuen Passwort anmelden.");
+  }
+}
+
+async function seal(path, bytes) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: enc.encode(path) }, await aes(), bytes);
+  return new Blob([new Uint8Array(MAGIC), iv, ct]);
+}
+
+async function gunzipJson(buf) {
+  const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return JSON.parse(await new Response(stream).text());
+}
+
+// ------------------------------------------------------------- GitHub
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function gh(path, { method = "GET", body, etag, raw = true } = {}) {
+  const headers = { Authorization: `Bearer ${session.token}`, Accept: raw ? "application/vnd.github.raw+json" : "application/vnd.github+json" };
+  if (etag) headers["If-None-Match"] = etag;
+  if (body) headers["Content-Type"] = "application/json";
+  let r;
+  try {
+    r = await fetch(`${session.api || "https://api.github.com"}/repos/${session.repo}/contents/${path}`, { method, body, headers, cache: "no-store" });
+  } catch (_) { throw new Error("Keine Verbindung. Bitte Internet prüfen."); }
+  if (r.status === 401) throw new NeedLogin("Der Zugang gilt nicht mehr. Bitte neu anmelden.");
+  if (r.status === 403 || r.status === 429) throw new Error("GitHub lässt gerade keine weiteren Abrufe zu. Bitte in ein paar Minuten noch einmal.");
+  return r;
+}
+
+async function putFile(path, blob) {
+  const body = JSON.stringify({ message: "Änderung", content: await toB64(await blob.arrayBuffer()) });
+  for (let i = 0; i < 6; i++) {
+    const r = await gh(path, { method: "PUT", body, raw: false });
+    if (r.ok) return;
+    if (r.status === 422 && i) return;          // beim Versuch davor doch angekommen
+    if (r.status !== 409) throw new Error(`Speichern fehlgeschlagen (${r.status})`);
+    await wait(300 * 2 ** i + Math.random() * 300);         // gleichzeitig schreibt jemand anderes
+  }
+  throw new Error("Speichern fehlgeschlagen, bitte noch einmal");
+}
+
+const cache = {};       // Pfad → { etag, value }: unveränderte Dateien werden nicht noch einmal geladen
+async function load(path) {
+  const r = await gh(path, { etag: cache[path]?.etag });
+  if (r.status === 304) return false;
+  if (r.status === 404) { const had = !!cache[path]; delete cache[path]; return had; }
+  if (!r.ok) throw new Error(`GitHub meldet Fehler ${r.status}`);
+  cache[path] = { etag: r.headers.get("ETag"), value: await gunzipJson(await unseal(path, await r.arrayBuffer())) };
+  return true;
+}
+
+// -------------------------------------------------------- Stand laden
+const actions = new Map();      // Kennung → Änderung, die der Mac noch nicht ausgeführt hat
+let listTag = null;
+let view = null;                // Stand vom Mac + ausstehende Änderungen
+const post = () => cache["post.bin"]?.value, offers = () => cache["angebote.bin"]?.value;
+
+async function loadActions() {
+  const r = await gh("aktionen", { etag: listTag, raw: false });
+  if (r.status === 304) return false;
+  listTag = r.headers.get("ETag");
+  const files = r.ok ? await r.json() : [];
+  const ids = new Set();
+  let changed = false;
+  for (const f of Array.isArray(files) ? files : []) {
+    const id = /^\d{13}-([0-9a-f]{24})\.bin$/.exec(f.name)?.[1];
+    if (!id) continue;
+    ids.add(id);
+    if (actions.has(id)) continue;
+    const got = await gh(f.path);
+    if (!got.ok) continue;
+    try { actions.set(id, { ...JSON.parse(dec.decode(await unseal(f.path, await got.arrayBuffer()))), file: f.name }); changed = true; } catch (_) { /* unlesbar */ }
+  }
+  for (const [id, a] of actions) if (!ids.has(id) && !a.fresh) { actions.delete(id); changed = true; }
+  return changed;
+}
+
+/** Holt den neuesten Stand. Rückgabe: hat sich etwas geändert? */
+export async function refresh() {
+  if (!session) throw new NeedLogin("");
+  const [a, b] = await Promise.all([load("post.bin"), load("angebote.bin"), load("puls.bin")]);
+  const c = await loadActions();
+  if (!post() || !offers()) throw new Error("Der Mac hat noch keine Daten hochgeladen. Bitte in ein paar Minuten noch einmal.");
+  const done = new Set(post().erledigt);
+  for (const id of actions.keys()) if (done.has(id)) actions.delete(id);
+  if (a || b || c || !view) rebuild();
+  return a || b || c;
+}
+
+export function macState() {
+  const pulse = cache["puls.bin"]?.value, times = [pulse?.am, post()?.stand, offers()?.stand].filter(Boolean).sort();
+  const last = times[times.length - 1];
+  return { last, on: !!last && Date.now() - new Date(last) < 25 * 60e3 };
+}
+
+function rebuild() {
+  view = JSON.parse(JSON.stringify(post()));
+  view.angebote = offers().listings.map((it) => ({ ...it, user_status: "neu", notes: null, ...(view.nutzer[it.uid] || {}) }));
+  view.nachUid = new Map(view.angebote.map((it) => [it.uid, it]));
+  const list = [...actions].map(([id, a]) => ({ id, ...a })).sort((x, y) => (x.file < y.file ? -1 : 1));
+  for (const a of list) apply(a);
+}
+
+function eachDocument(fn) {
+  for (const it of [...view.anfragen, ...view.unterlagen]) it.documents.forEach((d) => fn(d, it));
+}
+
+function docsOf(uid) {          // Objekt in der Liste der Unterlagen, notfalls neu anlegen
+  let it = view.unterlagen.find((x) => x.uid === uid);
+  const l = view.nachUid.get(uid);
+  if (!it && l) {
+    it = { uid, title: l.title, url: l.url, price: l.price, living_area: l.living_area, municipality: l.municipality, city: l.city, source: l.source, listing_status: l.status, documents: [] };
+    view.unterlagen.unshift(it);
+  }
+  return it;
+}
+
+function apply(a) {
+  const q = view.anfragen.find((x) => x.uid === a.uid);
+  if (a.art === "angebot") {
+    const it = view.nachUid.get(a.uid);
+    if (it) Object.assign(it, a.user_status != null && { user_status: a.user_status }, a.notes != null && { notes: a.notes });
+  } else if (a.art === "anfrage" && q) {
+    q.state = a.state === "auto" ? null : a.state;
+    q.shown_state = q.state || q.auto_state;
+  } else if (a.art === "gelesen" && q) {
+    q.messages.forEach((m) => { if (!m.seen_by.includes(a.person)) m.seen_by.push(a.person); });
+  } else if (a.art === "antwort" && q) {
+    q.messages.push({ message_id: `aktion:${a.id}`, kind: "eigene", pending: true, body: a.text, subject: "", sender: "", received_at: a.am, written_by: a.person, seen_by: [], attachments: [], links: [], skipped: [] });
+  } else if (a.art === "zuordnung") {
+    for (const from of view.anfragen) {
+      const i = from.messages.findIndex((m) => m.message_id === a.message_id);
+      if (i < 0 || !q) continue;
+      const [m] = from.messages.splice(i, 1);
+      m.unsure = 0;
+      q.messages.push(m);
+      q.messages.sort((x, y) => (x.received_at < y.received_at ? -1 : 1));
+      if (from === q) break;
+      for (const [src, dst] of [[from, q], [docsOf(from.uid), docsOf(q.uid)]]) {
+        if (!src || !dst) continue;
+        dst.documents.push(...src.documents.filter((d) => d.message_id === a.message_id));
+        src.documents = src.documents.filter((d) => d.message_id !== a.message_id);
+      }
+      break;
+    }
+  } else if (a.art === "unterlage") {
+    eachDocument((d) => { if (d.id === a.doc) d.kind = a.kind; });
+  } else if (a.art === "upload") {
+    const doc = { id: a.doc, name: a.name, kind: "sonstiges", size: a.size, mime: a.mime, added_at: a.am, added_by: a.person, online: a.teile, pending: true };
+    const it = docsOf(a.uid);
+    if (it) it.documents.push(doc);
+    if (q) q.documents.push({ ...doc });
+  }
+}
+
+async function act(change, id = randomId()) {
+  const a = { person: session.name, am: new Date().toISOString(), ...change };
+  const name = `${Date.now()}-${id}.bin`, path = `aktionen/${name}`;
+  await putFile(path, await seal(path, enc.encode(JSON.stringify(a))));
+  actions.set(id, { ...a, file: name, fresh: true });
+  setTimeout(() => { const x = actions.get(id); if (x) x.fresh = false; }, 20e3);        // GitHub zeigt neue Dateien manchmal verzögert
+  rebuild();
+  return { ok: true, ausstehend: true };
+}
+
+// ------------------------------------------------------ Dateien
+export async function uploadFile(uid, file, progress = () => {}) {
+  if (file.size > MAX_FILE) throw new Error(`${file.name} ist größer als ${MAX_FILE / 1048576} MB`);
+  if (!file.size) throw new Error(`${file.name} ist leer`);
+  if (!CLOUD) {
+    const r = await localApi(`/api/documents?${new URLSearchParams({ uid, name: file.name })}`, { method: "PUT", body: file, headers: { "Content-Type": "application/octet-stream" } });
+    if (r.nicht_gespeichert.length) throw new Error(`Nicht gespeichert: ${r.nicht_gespeichert.join("; ")}`);
+    if (!r.neu) throw new Error(`${file.name} ist schon da`);
+    return;
+  }
+  const doc = randomId(), teile = Math.ceil(file.size / PART);
+  for (let i = 0; i < teile; i++) {
+    progress(i / teile);
+    const path = `dateien/${doc}.${i}.bin`;
+    await putFile(path, await seal(path, await file.slice(i * PART, (i + 1) * PART).arrayBuffer()));
+  }
+  await act({ art: "upload", uid, doc, teile, name: file.name, size: file.size, mime: file.type });
+}
+
+/** Adresse, unter der der Browser die Datei anzeigen oder speichern kann. */
+export async function fileUrl(doc, download = false) {
+  if (!CLOUD) return `/api/documents/${doc.id}/file${download ? "?download=true" : ""}`;
+  if (doc.online < 1) throw new Error(doc.online ? "Die Datei liegt nicht mehr auf dem Mac" : "Die Datei wird gerade noch hochgeladen. Bitte gleich noch einmal.");
+  const parts = await Promise.all(Array.from({ length: doc.online }, async (_, i) => {
+    const path = `dateien/${doc.id}.${i}.bin`, r = await gh(path);
+    if (!r.ok) throw new Error(r.status === 404 ? "Die Datei wurde nicht gefunden" : `GitHub meldet Fehler ${r.status}`);
+    return unseal(path, await r.arrayBuffer());
+  }));
+  return URL.createObjectURL(new Blob(parts, { type: doc.mime || "application/octet-stream" }));
+}
+
+// ------------------------------------------------------ /api/listings im Browser
+const cmpDesc = (a, b) => String(b || "").localeCompare(String(a || ""));
+const SORTS = {
+  score: (a, b) => (b.score ?? -1) - (a.score ?? -1) || cmpDesc(a.first_seen, b.first_seen),
+  neu: (a, b) => cmpDesc(a.first_seen, b.first_seen),
+  preis_auf: (a, b) => (a.price ?? 1e12) - (b.price ?? 1e12),
+  preis_ab: (a, b) => (b.price ?? 0) - (a.price ?? 0),
+  qm_preis: (a, b) => (a.price_per_sqm ?? 1e12) - (b.price_per_sqm ?? 1e12),
+  rendite: (a, b) => (b.gross_yield ?? -1) - (a.gross_yield ?? -1),
+  deckung: (a, b) => (b.check_ratio ?? -1) - (a.check_ratio ?? -1) || cmpDesc(a.first_seen, b.first_seen),
+};
+const alsoOn = (it) => (it.dupe_key ? view.angebote.filter((x) => x.dupe_key === it.dupe_key && x.uid !== it.uid).map((x) => ({ source: x.source, url: x.url, price: x.price })) : []);
+
+function listListings(p) {
+  const q = (p.get("q") || "").toLowerCase();
+  const num = (k) => (p.get(k) ? Number(p.get(k)) : null);
+  const priceMax = num("price_max"), areaMin = num("area_min");
+  const userStatus = p.get("user_status"), source = p.get("source"), ptype = p.get("property_type");
+  const dayAgo = new Date(Date.now() - 86400e3).toISOString();
+  let rows = view.angebote.filter((it) => {
+    if (it.status !== "active") return false;
+    if (userStatus ? it.user_status !== userStatus : it.user_status === "verworfen") return false;
+    if (q && ![it.title, it.description, it.city, it.district, it.zip, it.municipality].some((v) => (v || "").toLowerCase().includes(q))) return false;
+    if (source && it.source !== source) return false;
+    if (ptype && it.property_type !== ptype) return false;
+    if (priceMax != null && !(it.price != null && it.price <= priceMax)) return false;
+    if (areaMin != null && !(it.living_area != null && it.living_area >= areaMin)) return false;
+    if (p.get("only_top") === "true" && !it.is_top) return false;
+    if (p.get("only_new") === "true" && !(it.first_seen >= dayAgo)) return false;
+    return true;
+  });
+  if (!source && !userStatus) {
+    // Dubletten nur einmal zeigen: das bestbewertete Inserat je Objekt
+    const best = {};
+    const rank = (x) => [x.user_status !== "neu" ? 1 : 0, x.score ?? -1];
+    for (const it of rows) {
+      if (!it.dupe_key) continue;
+      const cur = best[it.dupe_key];
+      const [a1, a2] = rank(it), [b1, b2] = cur ? rank(cur) : [-1, -2];
+      if (!cur || a1 > b1 || (a1 === b1 && (a2 > b2 || (a2 === b2 && it.first_seen < cur.first_seen)))) best[it.dupe_key] = it;
+    }
+    rows = rows.filter((it) => !it.dupe_key || best[it.dupe_key] === it);
+  }
+  rows.sort(SORTS[p.get("sort")] || SORTS.score);
+  const offset = Number(p.get("offset") || 0), limit = Number(p.get("limit") || 60);
+  return { total: rows.length, items: rows.slice(offset, offset + limit).map((it) => ({ ...it, also_on: alsoOn(it) })) };
+}
+
+const unseenOf = (q) => q.messages.filter((m) => m.kind !== "eigene" && !m.seen_by.includes(session.name)).length;
+
+function stats() {
+  const dayAgo = new Date(Date.now() - 86400e3).toISOString();
+  const live = view.angebote.filter((x) => x.status === "active" && x.user_status !== "verworfen");
+  return {
+    ...offers().stats,
+    favorites: view.angebote.filter((x) => x.user_status === "favorit").length,
+    new_24h: new Set(live.filter((x) => x.first_seen >= dayAgo).map((x) => x.dupe_key || x.uid)).size,
+    unseen_replies: view.anfragen.reduce((n, q) => n + unseenOf(q), 0),
+    documents: view.unterlagen.reduce((n, u) => n + u.documents.filter((d) => d.kind !== "aussortiert").length, 0),
+  };
+}
+
+// ------------------------------------------------------------- API-Ersatz
+async function cloudApi(path, opts = {}) {
+  if (!view) await refresh();
+  const url = new URL(path, location.origin), p = url.searchParams;
+  const parts = url.pathname.replace(/^\/api\//, "").split("/").map(decodeURIComponent);
+  const method = (opts.method || "GET").toUpperCase(), body = opts.body ? JSON.parse(opts.body) : {};
+  const last = parts[parts.length - 1];
+  if (parts[0] === "listings") {
+    if (parts.length === 1) return listListings(p);
+    const it = view.nachUid.get(parts[1]);
+    if (!it) throw new Error("Das Inserat ist nicht mehr in der Liste");
+    if (method === "PATCH") return act({ art: "angebot", uid: it.uid, ...body });
+    return { ...it, also_on: alsoOn(it) };
+  }
+  if (parts[0] === "inquiries") {
+    if (parts.length === 1) {
+      return { items: view.anfragen.map((q) => ({ ...q, unseen: unseenOf(q) })), auto: view.auto, signatur: view.signatur, arten: view.arten, ich: session.name, fehler: view.fehler };
+    }
+    if (last === "check") return act({ art: "pruefen" });
+    if (last === "reply") return act({ art: "antwort", uid: parts[1], text: body.text }, body.id);
+    if (body.state) return act({ art: "anfrage", uid: parts[1], state: body.state });
+    if (body.seen) return act({ art: "gelesen", uid: parts[1] });
+  }
+  if (parts[0] === "messages") return act({ art: "zuordnung", ...body });
+  if (parts[0] === "documents") {
+    if (parts.length === 1) return { items: view.unterlagen, arten: view.arten };
+    return act({ art: "unterlage", doc: parts[1], kind: body.kind });
+  }
+  if (method === "GET") {
+    if (parts[0] === "stats") return stats();
+    if (["status", "config", "runs", "bewertung"].includes(parts[0])) return offers()[parts[0]];
+  }
+  throw new Error("Das geht nur am Mac");
+}
+
+// ------------------------------------------------------------ Anmelden
+async function openEntry(password, entry, rounds) {
+  const base = await crypto.subtle.importKey("raw", enc.encode(password.toLowerCase().replace(/[^a-z]/g, "")), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt: fromB64(entry.salt), iterations: rounds }, base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+  return JSON.parse(dec.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromB64(entry.iv), additionalData: enc.encode("zugang") }, key, fromB64(entry.ct))));
+}
+
+export function logout() {
+  localStorage.removeItem(KEY);
+  sessionStorage.removeItem(KEY);
+  location.reload();
+}
+
+export function showLogin(message) {
+  if (document.querySelector(".setup")) return;
+  const el = document.createElement("div");
+  el.className = "setup";
+  el.innerHTML = `
+    <form class="setup-card">
+      <h2>ImmoRadar</h2>
+      <p>Bitte mit deinem Passwort anmelden.</p>
+      <p class="setup-err" ${message ? "" : "hidden"}>${esc(message || "")}</p>
+      <input type="text" name="username" autocomplete="username" value="ImmoRadar" hidden>
+      <label>Passwort<input name="pw" type="password" autocomplete="current-password" required></label>
+      <label class="check"><input type="checkbox" name="stay" checked><span>Auf diesem Gerät angemeldet bleiben</span></label>
+      <button class="btn btn-primary" type="submit">Anmelden</button>
+    </form>`;
+  document.body.appendChild(el);
+  const form = el.querySelector("form"), err = el.querySelector(".setup-err"), btn = el.querySelector("button");
+  form.pw.focus();
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    btn.disabled = true; btn.textContent = "Wird geprüft …"; err.hidden = true;
+    try {
+      const r = await fetch("zugang.json", { cache: "no-store" });
+      if (!r.ok) throw new Error("Die Anmeldung ist gerade nicht erreichbar");
+      const access = await r.json();
+      let found = null;
+      try { found = await Promise.any(access.zugaenge.map((x) => openEntry(form.pw.value, x, access.runden))); } catch (_) { throw new Error("Das Passwort stimmt nicht"); }
+      localStorage.removeItem(KEY); sessionStorage.removeItem(KEY);
+      (form.stay.checked ? localStorage : sessionStorage).setItem(KEY, JSON.stringify(found));
+      location.reload();
+    } catch (x) {
+      err.textContent = x.message; err.hidden = false;
+      btn.disabled = false; btn.textContent = "Anmelden";
+      form.pw.select();
+    }
+  });
+}
