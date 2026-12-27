@@ -16,7 +16,7 @@
   <link rel="manifest" href="static/manifest.webmanifest">
   <link rel="apple-touch-icon" href="static/icon-180.png">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230e7a6b'/%3E%3Cpath d='M8 17l8-7 8 7v7a1 1 0 0 1-1 1h-4v-5h-6v5H9a1 1 0 0 1-1-1z' fill='white'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="static/styles.css?v=9a8702144e">
+  <link rel="stylesheet" href="static/styles.css?v=28ada5ba30">
 </head>
 <body>
   <div class="shell">
@@ -71,8 +71,8 @@
           <p class="subtitle" id="page-sub"></p>
         </div>
         <div class="topbar-actions">
-          <button class="btn" id="inq-check" data-for="anfragen">Antworten prüfen</button>
-          <button class="btn" id="doc-folder" data-for="unterlagen">Im Finder öffnen</button>
+          <button class="btn" id="inq-check" data-for="anfragen" hidden>Antworten prüfen</button>
+          <button class="btn" id="doc-folder" data-for="unterlagen" hidden>Im Finder öffnen</button>
           <button class="btn btn-primary" id="btn-run" data-for="uebersicht angebote quellen">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 11.5a7.5 7.5 0 1 0-2.2 5.3M19.5 5.5v6h-6"/></svg>
             <span>Jetzt suchen</span>
@@ -81,9 +81,9 @@
       </header>
 
       <section id="view-uebersicht" class="view">
-        <div class="tiles" id="start-tiles"></div>
+        <div class="tiles" id="start-tiles"><div class="tile wait" aria-hidden="true"></div><div class="tile wait" aria-hidden="true"></div><div class="tile wait" aria-hidden="true"></div><div class="tile wait" aria-hidden="true"></div></div>
         <div id="start-todo"></div>
-        <div id="start-offers"></div>
+        <div id="start-offers"><div class="sec-head"><h2>Beste Angebote</h2></div><div class="offers"><div class="offer wait" aria-hidden="true"></div><div class="offer wait" aria-hidden="true"></div><div class="offer wait" aria-hidden="true"></div></div></div>
         <div class="two">
           <div id="start-inq"></div>
           <div id="start-docs"></div>
@@ -204,6 +204,6 @@
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="static/app.js?v=9a8702144e"></script>
+  <script type="module" src="static/app.js?v=28ada5ba30"></script>
 </body>
 </html>

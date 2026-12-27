@@ -1,11 +1,12 @@
 // ImmoRadar Dashboard – ohne Build-Schritt, reines ES-Modul.
 // Derselbe Code läuft am Mac und online; woher die Daten kommen, regelt cloud.js.
-import { $, $$, esc, fmtEur, fmtNum, pct, count, ago, fmtDate, fmtWhen, icon, setHtml, toast, placeOf, photoHtml, realPhoto, keyword, coverOf, meterHtml } from "./util.js?v=9a8702144e";
-import { CLOUD, api, refresh, macState, person, logout, NeedLogin, showLogin } from "./cloud.js?v=9a8702144e";
-import { initPost, loadInquiries, loadDocuments, drawerDocs, closeViewer, isWriting } from "./post.js?v=9a8702144e";
-import { initStart, loadStart, renderTiles, countsOf, topLabel } from "./start.js?v=9a8702144e";
+import { $, $$, esc, fmtEur, fmtNum, pct, count, ago, fmtDate, fmtWhen, icon, setHtml, toast, placeOf, photoHtml, realPhoto, keyword, coverOf, meterHtml } from "./util.js?v=28ada5ba30";
+import { CLOUD, api, refresh, macState, person, logout, NeedLogin, showLogin } from "./cloud.js?v=28ada5ba30";
+import { initPost, loadInquiries, loadDocuments, drawerDocs, closeViewer, isWriting } from "./post.js?v=28ada5ba30";
+import { initStart, loadStart, renderTiles, countsOf, topLabel, troubleOf } from "./start.js?v=28ada5ba30";
 
 let online = null;       // Seite „Online-Zugang“, gibt es nur am Mac
+let first = null;        // die ersten Zahlen; bis sie da sind, stehen Platzhalter auf der Seite
 
 const NO_FILTERS = { q: "", group: "", property_type: "", source: "", price_max: "", area_min: "" };
 const state = {
@@ -19,6 +20,7 @@ const state = {
   pageSize: 40,
   filters: { ...NO_FILTERS, sort: "beste" },
   wasRunning: false,
+  startSub: "\u00a0",       // Zeile unter „Übersicht“; das Leerzeichen hält beim Laden den Platz frei
 };
 
 const STATUS_NAMES = { neu: "Neu", favorit: "Gemerkt", kontaktiert: "Kontaktiert", besichtigt: "Besichtigt", verworfen: "Verworfen" };
@@ -58,7 +60,7 @@ function setView(view) {
   $("#page-back").hidden = !underMore;
   $("#page-eyebrow").textContent = view === "uebersicht" ? new Date().toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" }) : "";
   $("#page-title").textContent = v.title;
-  $("#page-sub").textContent = v.sub || "";
+  $("#page-sub").textContent = view === "uebersicht" ? state.startSub : v.sub || "";
   $$(".topbar-actions [data-for]").forEach((b) => (b.hidden = !b.dataset.for.split(" ").includes(view)));
   $$(".view").forEach((s) => (s.hidden = s.id !== `view-${v.section}`));
   if (view === "uebersicht") showStart().catch(problem);
@@ -76,10 +78,11 @@ function setView(view) {
 }
 
 async function showStart() {
+  await first;
   const n = await loadStart(state.stats, state.status);
   if (state.view !== "uebersicht") return;
   const lr = state.status?.last_run, when = lr?.finished_at || lr?.started_at;
-  $("#page-sub").textContent = [n ? `${count(n, "Punkt", "Punkte")} zu erledigen` : "Alles erledigt",
+  $("#page-sub").textContent = state.startSub = [n ? `${count(n, "Punkt", "Punkte")} zu erledigen` : "Alles erledigt",
     state.status?.running ? "Suche läuft gerade" : when && `letzte Suche ${fmtWhen(when)}`].filter(Boolean).join(" · ");
 }
 
@@ -96,7 +99,9 @@ function renderCounts() {
 }
 
 function renderGroups() {
-  const s = state.stats, n = countsOf(s);
+  const s = state.stats;
+  if (!s) return;
+  const n = countsOf(s);
   const groups = [["", "Alle", s.active], ["top", topLabel(s), n.top], ["near", "Knapp dran", n.near], ["new", "Neu", n.new], ["dropped", "Preis gesenkt", n.dropped]];
   setHtml($("#f-group"), groups.map(([key, label, k]) => `<button class="seg ${state.filters.group === key ? "on" : ""}" data-group="${key}" aria-pressed="${state.filters.group === key}">${label}<small>${(k ?? 0).toLocaleString("de-DE")}</small></button>`).join(""));
 }
@@ -149,7 +154,7 @@ function renderList() {
   $(".list-head").hidden = !state.items.length;
   if (state.items.length) { list.innerHTML = state.items.map(cardHtml).join(""); return; }
   list.innerHTML = state.view === "favoriten" ? `<div class="empty"><h3>Noch nichts gemerkt</h3>Tippe bei einem Angebot auf den Stern, dann steht es hier.</div>`
-    : state.status?.running && !state.stats.active ? `<div class="empty"><h3>Suche läuft …</h3>Die ersten Angebote erscheinen in wenigen Minuten.</div>`
+    : state.status?.running && !state.stats?.active ? `<div class="empty"><h3>Suche läuft …</h3>Die ersten Angebote erscheinen in wenigen Minuten.</div>`
     : `<div class="empty"><h3>Nichts gefunden</h3>Mit dieser Auswahl gibt es gerade kein Angebot.<br><button class="btn small" data-reset>Alle Angebote zeigen</button></div>`;
 }
 
@@ -585,7 +590,7 @@ function statusLine() {
   }
   if (st.running) return ["busy", "Suche läuft …"];
   if (!lr) return ["idle", "Noch keine Suche"];
-  return bad.length ? ["warn", bad.length === 1 ? `${bad[0].label} war nicht erreichbar` : `${bad.length} Portale waren nicht erreichbar`] : ["ok", "Alles in Ordnung"];
+  return bad.length ? ["warn", bad.length === 1 ? troubleOf(bad[0]) : `${bad.length} Portale waren nicht erreichbar`] : ["ok", "Alles in Ordnung"];
 }
 
 const statusRows = () => {
@@ -609,6 +614,7 @@ function renderStatus() {
 
 /** Nur auf schmalen Bildschirmen: alles, was in der Leiste unten keinen Platz hat. */
 function renderMore() {
+  if (!state.status) return;
   const [cls, text] = statusLine();
   setHtml($("#more-list"), $$(".nav-item:not([data-tab])").map((b) => `<button class="row" data-go="${b.dataset.view}"><span class="row-icon">${b.querySelector("svg").outerHTML}</span>
     <span class="row-main row-title">${esc(b.querySelector("span").textContent)}</span><span class="row-side">${esc(b.querySelector(".nav-count")?.textContent || "")}</span><span class="chev">${icon("chevron")}</span></button>`).join(""));
@@ -683,6 +689,8 @@ function bindList() {
 }
 
 async function init() {
+  first = Promise.all([refreshStatus(), refreshStats()]);
+  first.catch(() => { /* wird unten gemeldet */ });
   state.config = await api("/api/config");
   const types = new Set(state.config.profiles.flatMap((p) => p.filters?.property_types || []));
   $("#f-type-label").hidden = types.size === 1;        // wird nur eine Art gesucht, gibt es nichts auszuwählen
@@ -720,9 +728,9 @@ async function init() {
     state.wasRunning = true;
     refreshStatus();
   });
-  await Promise.all([refreshStatus(), refreshStats()]);
   const initial = location.hash.slice(1);
   setView(VIEWS[initial] && !(CLOUD && initial === "online") ? initial : "uebersicht");
+  await first;
   if (!CLOUD) { setInterval(refreshStatus, 8000); setInterval(watchLocal, 60e3); return; }
   // Online: jede Minute nachsehen, ob es etwas Neues gibt (unveränderte Dateien werden nicht erneut geladen)
   const look = async () => {
@@ -753,5 +761,9 @@ document.addEventListener("error", (e) => { if (e.target.tagName === "IMG" && e.
 
 init().catch((e) => {
   if (e instanceof NeedLogin) showLogin(e.message);
-  else $("#start-todo").innerHTML = `<div class="empty"><h3>Konnte nicht laden</h3>${esc(e.message)}</div>`;
+  else {
+    $("#start-tiles").innerHTML = $("#start-offers").innerHTML = "";
+    $("#start-todo").innerHTML = `<div class="empty"><h3>Konnte nicht laden</h3>${esc(e.message)}<br><button class="btn">Erneut versuchen</button></div>`;
+    $("#start-todo .btn").onclick = () => location.reload();
+  }
 });

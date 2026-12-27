@@ -254,6 +254,10 @@ button.row:hover { background: var(--hover); }
 .tile-label { grid-column: 1 / -1; color: var(--text-2); font-weight: 600; }
 .tile:hover, .offer:hover { transform: scale(1.012); }
 .tile:active, .offer:active { transform: scale(.99); }
+.wait { pointer-events: none; animation: wait .9s ease-in-out infinite alternate; }
+.tile.wait { min-height: 96px; }
+.offer.wait { min-height: 399px; }
+@keyframes wait { to { opacity: .45; } }
 .offers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .offer { display: flex; flex-direction: column; min-width: 0; padding: 0; border: 0; border-radius: var(--r-l); background: var(--card); overflow: hidden; text-align: left; transition: transform .18s; }
 .offer .photo { width: 100%; aspect-ratio: 16 / 10; }

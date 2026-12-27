@@ -1,11 +1,13 @@
 // Startseite „Übersicht“: Zahlen, was zu erledigen ist, die besten Angebote, Stand der Anfragen, neueste Unterlagen.
-import { $, esc, fmtEur, fmtNum, count, ago, icon, setHtml, placeOf, photoHtml, coverOf, meterHtml } from "./util.js?v=9a8702144e";
-import { api } from "./cloud.js?v=9a8702144e";
-import { INQ, lastOf, openErrors, remember, bindDocs, docIcon, kindLabel, showInquiry, useKinds } from "./post.js?v=9a8702144e";
+import { $, esc, fmtEur, fmtNum, count, ago, icon, setHtml, placeOf, photoHtml, coverOf, meterHtml } from "./util.js?v=28ada5ba30";
+import { api } from "./cloud.js?v=28ada5ba30";
+import { INQ, lastOf, openErrors, remember, bindDocs, docIcon, kindLabel, showInquiry, useKinds } from "./post.js?v=28ada5ba30";
 
 const TILES = [["top", "Rechnung geht auf", "check", "green"], ["near", "Knapp dran", "near", "orange"],
   ["new", "Neu seit gestern", "plus", "blue"], ["dropped", "Preis gesenkt", "down", "indigo"]];
 export const countsOf = (s) => ({ top: s.top, near: s.near, new: s.new_24h, dropped: s.price_drops });
+/** Was bei einem Portal schiefging. ImmoScout24 und ImmoMetrica kommen über das Postfach, nicht über deren Seite. */
+export const troubleOf = (s) => (s.access === "mail" ? `Mails von ${s.label} nicht gelesen` : `${s.label} war nicht erreichbar`);
 export const topLabel = (s) => (s.top_rule === "reel" ? "Rechnung geht auf" : "Top-Deals");
 
 const head = (title, link = "", go = "") => `<div class="sec-head"><h2>${title}</h2>${link ? `<button class="link" ${go}>${link}</button>` : ""}</div>`;
@@ -34,7 +36,7 @@ function todoList(inq, status) {
   if (late) rows.push({ icon: "clock", tone: "gray", title: count(late, "Anfrage ohne Antwort", "Anfragen ohne Antwort"), sub: "seit über einer Woche", go: 'data-go="anfragen"' });
   openErrors(inq.fehler).forEach((f) => rows.push({ icon: "alert", tone: "red", title: "Eine Änderung wurde nicht ausgeführt", sub: f.note, at: f.at, go: 'data-go="anfragen"' }));
   (status?.sources || []).filter((s) => ["blockiert", "fehler", "nicht erlaubt"].includes(s.last?.status))
-    .forEach((s) => rows.push({ icon: "alert", tone: "orange", title: `${s.label} war beim letzten Suchlauf nicht erreichbar`, sub: s.last.error, at: s.last.started_at, go: 'data-go="quellen"' }));
+    .forEach((s) => rows.push({ icon: "alert", tone: "orange", title: troubleOf(s), sub: s.last.error, at: s.last.started_at, go: 'data-go="quellen"' }));
   return rows;
 }
 
