@@ -1,6 +1,6 @@
 // E-Mails und Unterlagen: Seiten „Anfragen“ und „Unterlagen“, Dateiansicht, Unterlagen im Angebot.
-import { $, $$, esc, fmtEur, fmtNum, fmtDate, fmtDay, fmtSize, ago, toast, randomId } from "./util.js?v=2e2dd57903";
-import { CLOUD, api, macState, uploadFile, fileUrl } from "./cloud.js?v=2e2dd57903";
+import { $, $$, esc, fmtEur, fmtNum, fmtDay, fmtSize, fmtWhen, ago, count, icon, setHtml, toast, randomId } from "./util.js?v=9a8702144e";
+import { CLOUD, api, macState, uploadFile, fileUrl } from "./cloud.js?v=9a8702144e";
 
 let app = {};           // Funktionen aus app.js: openDrawer, closeDrawer, refreshStats, setView
 const later = () => (CLOUD ? (macState().on ? "Wird in den nächsten Minuten übernommen" : "Wird übernommen, sobald der Mac wieder an ist") : "Gespeichert");
@@ -9,41 +9,45 @@ const patch = (path, body) => api(path, { method: "PATCH", body: JSON.stringify(
 
 // ------------------------------------------------------------------ Unterlagen eines Objekts
 let kinds = [];
-const kindLabel = (key) => kinds.find((k) => k.key === key)?.label || key;
+export const useKinds = (list) => { kinds = list; };
+export const kindLabel = (key) => kinds.find((k) => k.key === key)?.label || key;
 const VIEWABLE = ["application/pdf", "image/jpeg", "image/png"];
 const extOf = (name) => (/\.([a-z0-9]{1,5})$/i.exec(name)?.[1] || "?").toUpperCase();
+const EXT_TONE = { PDF: "red", DOC: "blue", DOCX: "blue", ODT: "blue", RTF: "blue", TXT: "gray", XLS: "green", XLSX: "green", ODS: "green", CSV: "green" };
+export const docIcon = (name) => `<span class="doc-icon ${EXT_TONE[extOf(name)] || "indigo"}" aria-hidden="true">${esc(extOf(name).slice(0, 4))}</span>`;
+const useful = (docs) => docs.filter((d) => d.kind !== "aussortiert");
+const files = (n) => count(n, "Datei", "Dateien");
 
-export function checklistHtml(docs) {
+/** Die angeforderten Unterlagen: was ist da, was fehlt noch? */
+function checklistHtml(docs) {
   return `<div class="checks">${kinds.filter((k) => k.wanted).map((k) => {
-    const mine = docs.filter((d) => d.kind === k.key);
-    const years = [...new Set(mine.map((d) => d.year).filter(Boolean))].sort().join(", ");
-    return `<span class="check-item ${mine.length ? "ok" : ""}">${mine.length ? "✓" : "○"} ${esc(k.label)}${years ? ` <b>${years}</b>` : ""}</span>`;
+    const mine = docs.filter((d) => d.kind === k.key), years = [...new Set(mine.map((d) => d.year).filter(Boolean))].sort().join(", ");
+    return `<span class="check-item ${mine.length ? "ok" : ""}" title="${mine.length ? "ist da" : "fehlt noch"}"><i role="img" aria-label="${mine.length ? "ist da" : "fehlt noch"}">${mine.length ? icon("check") : ""}</i><span>${esc(k.label)}${years ? ` <small>${years}</small>` : ""}</span></span>`;
   }).join("")}</div>`;
 }
 
 function docHtml(d) {
-  const info = [d.year, d.pages && `${d.pages} ${d.pages === 1 ? "Seite" : "Seiten"}`, fmtSize(d.size), fmtDay(d.added_at), d.message_id ? "" : d.added_by && `von ${d.added_by}`].filter(Boolean).join(" · ");
-  const note = d.pending ? "wird noch übernommen" : d.online < 0 ? "liegt nicht mehr im Ordner" : CLOUD && !d.online ? "wird gerade hochgeladen" : "";
+  const info = [d.year, d.pages && count(d.pages, "Seite", "Seiten"), fmtSize(d.size), fmtDay(d.added_at), d.message_id ? "" : d.added_by && `von ${d.added_by}`].filter(Boolean).join(" · ");
+  const note = d.pending ? "Wird noch übernommen" : d.online < 0 ? "Liegt nicht mehr im Ordner" : CLOUD && !d.online ? "Wird gerade hochgeladen" : "";
   return `<div class="doc" data-doc="${esc(d.id)}">
-    <button class="doc-open" data-doc-act="open"><span class="doc-ext">${esc(extOf(d.name))}</span>
-      <span class="doc-main"><span class="doc-name">${esc(d.name)}</span><span class="kpi-hint">${esc(info)}${note ? ` · <i>${note}</i>` : ""}</span></span></button>
-    <select data-doc-act="kind" aria-label="Art der Unterlage" ${d.pending ? "disabled" : ""}>${kinds.map((k) => `<option value="${k.key}" ${k.key === d.kind ? "selected" : ""}>${esc(k.label)}</option>`).join("")}</select>
-    <button class="icon-btn" data-doc-act="save" title="Herunterladen" aria-label="Herunterladen"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg></button>
-    ${CLOUD ? "" : '<button class="icon-btn" data-doc-act="finder" title="Im Finder zeigen" aria-label="Im Finder zeigen"><svg viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z"/></svg></button>'}
+    <button class="doc-open" data-doc-act="open">${docIcon(d.name)}<span class="row-main"><span class="row-title">${esc(d.name)}</span><span class="row-sub">${note ? `<i>${note}</i> · ` : ""}${esc(info)}</span></span></button>
+    <select class="plain" data-doc-act="kind" aria-label="Art der Unterlage" title="Art ändern" ${d.pending ? "disabled" : ""}>${kinds.map((k) => `<option value="${k.key}" ${k.key === d.kind ? "selected" : ""}>${esc(k.label)}</option>`).join("")}</select>
+    <button class="icon-btn" data-doc-act="save" title="Herunterladen" aria-label="Herunterladen">${icon("save")}</button>
+    ${CLOUD ? "" : `<button class="icon-btn" data-doc-act="finder" title="Im Finder zeigen" aria-label="Im Finder zeigen">${icon("folder")}</button>`}
   </div>`;
 }
 
-export function docsHtml(uid, docs) {
-  const groups = kinds.map((k) => [k, docs.filter((d) => d.kind === k.key)]).filter(([, list]) => list.length);
+function docsHtml(uid, docs) {
+  const sorted = kinds.flatMap((k) => docs.filter((d) => d.kind === k.key));
   return `<div class="docs" data-docs="${esc(uid)}">
     ${checklistHtml(docs)}
-    ${groups.map(([k, list]) => `<div class="doc-group ${k.key === "aussortiert" ? "dim" : ""}"><h4>${esc(k.label)}</h4>${list.map(docHtml).join("")}</div>`).join("") || '<p class="kpi-hint">Noch keine Unterlagen. Anhänge aus Antworten erscheinen hier von selbst.</p>'}
-    <label class="btn doc-add"><input type="file" multiple hidden accept=".pdf,.jpg,.jpeg,.png,.heic,.tif,.tiff,.zip,.doc,.docx,.xls,.xlsx,.odt,.ods,.rtf,.txt,.csv"><span>Datei hinzufügen</span></label>
+    ${sorted.length ? `<div class="doc-rows">${sorted.map(docHtml).join("")}</div>` : '<p class="hint">Noch keine Dateien. Anhänge aus Antworten erscheinen hier von selbst.</p>'}
+    <label class="btn small doc-add"><input type="file" multiple hidden accept=".pdf,.jpg,.jpeg,.png,.heic,.tif,.tiff,.zip,.doc,.docx,.xls,.xlsx,.odt,.ods,.rtf,.txt,.csv"><span>Datei hinzufügen</span></label>
   </div>`;
 }
 
 const known = new Map();        // Kennung → Unterlage, für Klicks
-const remember = (docs) => docs.forEach((d) => known.set(d.id, d));
+export const remember = (docs) => docs.forEach((d) => known.set(d.id, d));
 
 async function saveDoc(doc) {
   const url = await fileUrl(doc, true);
@@ -83,7 +87,7 @@ async function openDoc(doc) {
 }
 
 /** Klicks, Auswahl und Datei-Upload in allen Listen von Unterlagen. */
-function bindDocs(root, reload) {
+export function bindDocs(root, reload) {
   root.addEventListener("click", async (e) => {
     const act = e.target.closest("button[data-doc-act]")?.dataset.docAct;
     const doc = known.get(e.target.closest("[data-doc]")?.dataset.doc);
@@ -108,95 +112,101 @@ function bindDocs(root, reload) {
         label.textContent = `${f.name} wird gespeichert …`;
         try { await uploadFile(uid, f, (x) => { label.textContent = `${f.name}: ${Math.round(x * 100)} %`; }); ok += 1; } catch (err) { toast(err.message, 5000); await new Promise((r) => setTimeout(r, 1500)); }
       }
-      if (ok) toast(CLOUD ? later() : `${ok} ${ok === 1 ? "Datei" : "Dateien"} gespeichert und einsortiert`);
+      if (ok) toast(CLOUD ? later() : `${files(ok)} gespeichert und einsortiert`);
       reload();
     }
   });
 }
 
 // ------------------------------------------------------------------ Seite „Anfragen“
-const INQ = { offen: ["Keine Antwort", "warn"], beantwortet: ["Beantwortet", "ok"], unzustellbar: ["Nicht zustellbar", "err"], erledigt: ["Erledigt", "idle"] };
+export const INQ = { beantwortet: ["Beantwortet", "ok"], offen: ["Ohne Antwort", "warn"], unzustellbar: ["Nicht zustellbar", "err"], erledigt: ["Erledigt", "idle"] };
 const MSG_KIND = { antwort: "Antwort", automatisch: "Automatische Antwort", unzustellbar: "Nicht zustellbar", eigene: "Eure Mail" };
 const inq = { items: [], filter: "alle", open: null, tab: "mails", drafts: new Map(), ids: new Map(), hidden: [] };
 try { inq.hidden = JSON.parse(localStorage.getItem("immo_fehler_weg") || "[]"); } catch (_) { /* egal */ }
+export const openErrors = (errors) => (errors || []).filter((f) => !inq.hidden.includes(f.id));
 
 export async function loadInquiries() {
   try {
     Object.assign(inq, await api("/api/inquiries"));
     kinds = inq.arten;
     renderInquiries();
-  } catch (e) { $("#inq-list").innerHTML = `<div class="empty"><h3>Konnte nicht laden</h3>${esc(e.message)}</div>`; throw e; }
+  } catch (e) { $("#post").className = "post none"; $("#inq-list").innerHTML = `<div class="empty"><h3>Konnte nicht laden</h3>${esc(e.message)}</div>`; throw e; }
 }
 
-const lastOf = (it) => it.messages[it.messages.length - 1]?.received_at || it.sent_at;
-const draftOf = (uid) => inq.drafts.get(uid) ?? `Guten Tag,\n\n\n\n${inq.signatur}`;
-export const isWriting = () => [...inq.drafts].some(([uid, text]) => uid === inq.open && text !== `Guten Tag,\n\n\n\n${inq.signatur}`) && document.activeElement?.id === "reply-text";
+export const lastOf = (it) => it.messages[it.messages.length - 1]?.received_at || it.sent_at;
+const emptyDraft = () => `Guten Tag,\n\n\n\n${inq.signatur}`;
+const draftOf = (uid) => inq.drafts.get(uid) ?? emptyDraft();
+export const isWriting = () => [...inq.drafts].some(([uid, text]) => uid === inq.open && text !== emptyDraft()) && document.activeElement?.id === "reply-text";
 
 function mailHtml(m, it) {
   const out = m.kind === "eigene" || m.first;
   const docs = it.documents.filter((d) => d.message_id && d.message_id === m.message_id);
   const rest = m.kind === "eigene" ? m.attachments || [] : [];
-  const who = m.first ? `an ${it.email}` : out ? (m.written_by ? `geschrieben von ${m.written_by}` : "") : `von ${m.sender}`;
+  const who = m.first ? `an ${it.email}` : out ? (m.written_by ? `geschrieben von ${m.written_by}` : `an ${it.email}`) : m.sender;
+  const face = out ? (m.written_by || inq.signatur.split("\n")[1] || "?")[0] : (m.sender || "?")[0];
   const others = inq.items.filter((x) => x.uid !== it.uid);
-  return `<div class="inq-mail ${out ? "out" : ""}">
-    <div class="inq-mail-head"><b>${m.first ? "Anfrage" : MSG_KIND[m.kind]}</b><span>${who ? `${esc(who)} · ` : ""}${m.pending ? `<i>${macState().on ? "wird gleich gesendet" : "wird gesendet, sobald der Mac an ist"}</i>` : fmtDate(m.received_at)}</span></div>
-    ${m.subject ? `<div class="inq-subject">${esc(m.subject)}</div>` : ""}
+  return `<article class="mail ${out ? "out" : ""}">
+    <header><span class="face" aria-hidden="true">${esc(face.toUpperCase())}</span><span class="row-main"><b>${m.first ? "Anfrage" : MSG_KIND[m.kind]}</b><span class="row-sub">${esc(who)}</span></span>
+      <time>${m.pending ? `<i>${macState().on ? "wird gleich gesendet" : "wird gesendet, sobald der Mac an ist"}</i>` : fmtWhen(m.received_at)}</time></header>
+    ${m.subject ? `<div class="mail-subject">${esc(m.subject)}</div>` : ""}
     <div class="desc">${esc(m.body || "")}</div>
-    ${docs.length || rest.length ? `<div class="mail-files">${docs.map((d) => `<span data-doc="${esc(d.id)}"><button class="file-chip" data-doc-act="open"><b>${esc(extOf(d.name))}</b> ${esc(d.name)}</button></span>`).join("")}${rest.map((n) => `<span class="file-chip">${esc(n)}</span>`).join("")}</div>` : ""}
+    ${docs.length || rest.length ? `<div class="mail-files">${docs.map((d) => `<span data-doc="${esc(d.id)}"><button class="file-chip" data-doc-act="open">${docIcon(d.name)}<span>${esc(d.name)}</span></button></span>`).join("")}${rest.map((n) => `<span class="file-chip">${docIcon(n)}<span>${esc(n)}</span></span>`).join("")}</div>` : ""}
     ${m.links?.length ? `<div class="hint-box"><b>Download-Link in der Mail.</b> Er wird nicht automatisch geöffnet. Lade die Dateien selbst herunter und füge sie unter „Unterlagen“ hinzu:
       ${m.links.filter((l) => /^https?:\/\//i.test(l.url)).map((l) => `<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" title="${esc(l.url)}">${esc(l.host)}</a>`).join(", ")}</div>` : ""}
-    ${m.skipped?.length ? `<p class="kpi-hint">Nicht gespeichert: ${esc(m.skipped.join("; "))}</p>` : ""}
-    ${m.spam ? '<p class="kpi-hint"><b>Lag im Spam-Ordner.</b> Öffne Anhänge und Links nur, wenn du den Absender kennst.</p>' : ""}
-    ${m.unsure ? `<div class="hint-box">Nur über den Absender zugeordnet. Gehört die Mail zu diesem Objekt?
-      <div class="actions wrap"><button class="btn small" data-assign="${esc(it.uid)}" data-message="${esc(m.message_id)}">Ja, passt</button>
+    ${m.skipped?.length ? `<p class="hint">Nicht gespeichert: ${esc(m.skipped.join("; "))}</p>` : ""}
+    ${m.spam ? '<div class="hint-box"><b>Lag im Spam-Ordner.</b> Öffne Anhänge und Links nur, wenn du den Absender kennst.</div>' : ""}
+    ${m.unsure ? `<div class="hint-box"><b>Gehört diese Mail zu diesem Objekt?</b> Sie wurde nur über den Absender zugeordnet.
+      <div class="actions wrap"><button class="btn btn-primary small" data-assign="${esc(it.uid)}" data-message="${esc(m.message_id)}">Ja, passt</button>
       ${others.length ? `<select data-move="${esc(m.message_id)}" aria-label="Anderem Objekt zuordnen"><option value="">Anderes Objekt …</option>${others.map((x) => `<option value="${esc(x.uid)}">${esc(x.title)}</option>`).join("")}</select>` : ""}</div></div>` : ""}
-  </div>`;
+  </article>`;
 }
 
 function rowHtml(it) {
-  const [label, cls] = INQ[it.shown_state];
-  const days = Math.floor((Date.now() - new Date(it.sent_at)) / 86400e3);
-  const docs = it.documents.filter((d) => d.kind !== "aussortiert").length;
-  const line = it.messages.length ? ago(lastOf(it)) : days < 1 ? "heute gesendet" : `wartet seit ${days} ${days === 1 ? "Tag" : "Tagen"}`;
+  const [label, cls] = INQ[it.shown_state], docs = useful(it.documents).length;
   return `<button class="inq-row ${it.uid === inq.open ? "on" : ""} ${it.unseen ? "unread" : ""}" data-uid="${esc(it.uid)}">
-    <span class="inq-title">${esc(it.title)}</span>
-    <span class="inq-meta">${esc(factsOf(it))}${it.listing_status !== "active" ? " · nicht mehr online" : ""}</span>
-    <span class="inq-foot"><span class="status ${cls}">${label}</span><span class="inq-meta">${line}${docs ? ` · ${docs} ${docs === 1 ? "Unterlage" : "Unterlagen"}` : ""}</span>${it.unseen ? `<span class="badge new">${it.unseen} neu</span>` : ""}</span>
+    <span class="inq-top"><span class="inq-title">${it.unseen ? '<i class="unread-dot" title="Ungelesen"></i>' : ""}${esc(it.title)}</span><time>${ago(lastOf(it))}</time></span>
+    <span class="row-sub">${esc(factsOf(it))}${it.listing_status !== "active" ? " · nicht mehr online" : ""}</span>
+    <span class="row-sub"><span class="status ${cls}">${label}</span>${docs ? ` · ${files(docs)}` : ""}</span>
   </button>`;
 }
 
 function detailHtml(it) {
   const mails = [{ first: true, kind: "eigene", received_at: it.sent_at, subject: it.subject, body: it.body }, ...it.messages];
-  const n = it.documents.filter((d) => d.kind !== "aussortiert").length;
-  return `<div class="inq-detail-head">
-      <button class="btn small inq-back" data-back>Zurück</button>
-      <h2>${esc(it.title)}</h2><div class="inq-meta">${esc(factsOf(it))}</div>
-      <div class="inq-actions">
-        <div class="status-row">${["offen", "beantwortet", "erledigt"].map((s) => `<button class="seg ${it.shown_state === s ? "on" : ""}" data-state="${s}">${INQ[s][0]}</button>`).join("")}
-          ${it.state ? '<button class="seg" data-state="auto">Automatisch erkennen</button>' : ""}</div>
-        <div class="actions"><button class="btn small" data-open-listing>Zum Objekt</button><a class="btn small" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Zum Inserat</a></div>
+  const tab = (key, label, n) => `<button class="seg ${inq.tab === key ? "on" : ""}" role="tab" aria-selected="${inq.tab === key}" data-tab="${key}">${label}<small>${n}</small></button>`;
+  return `<div class="inq-head">
+      <button class="back" data-back>${icon("chevron")}Alle Anfragen</button>
+      <h2>${esc(it.title)}</h2>
+      <p class="row-sub">${esc(factsOf(it))} · <button class="link" data-open-listing>Zum Objekt</button> · <a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Zum Inserat</a></p>
+      <div class="inq-tools">
+        <div class="segments" role="tablist">${tab("mails", "E-Mails", mails.length)}${tab("docs", "Unterlagen", useful(it.documents).length)}</div>
+        <select data-state aria-label="Status der Anfrage" title="Status ändern">${Object.entries({ ...INQ, auto: ["Automatisch erkennen"] }).filter(([k]) => k !== "unzustellbar" || it.shown_state === k).map(([k, [l]]) => `<option value="${k}" ${it.shown_state === k ? "selected" : ""}>${l}</option>`).join("")}</select>
       </div>
-      <div class="tabs" role="tablist"><button role="tab" aria-selected="${inq.tab === "mails"}" data-tab="mails">E-Mails (${mails.length})</button><button role="tab" aria-selected="${inq.tab === "docs"}" data-tab="docs">Unterlagen (${n})</button></div>
     </div>
-    ${inq.tab === "docs" ? docsHtml(it.uid, it.documents) : `<div class="inq-mails">${mails.map((m) => mailHtml(m, it)).join("")}</div>
-    <div class="composer"><div class="kpi-hint">Antwort an <b>${esc(it.reply_address)}</b></div>
-      <textarea id="reply-text" rows="9" aria-label="Antwort">${esc(draftOf(it.uid))}</textarea>
-      <div class="actions"><button class="btn btn-primary" id="reply-send">Antwort senden</button><span class="kpi-hint">Geht genau so raus, im Namen von ${esc(inq.signatur.split("\n")[1] || "")} und im selben E-Mail-Verlauf.</span></div></div>`}`;
+    ${inq.tab === "docs" ? docsHtml(it.uid, it.documents) : `<div class="mails">${mails.map((m) => mailHtml(m, it)).join("")}</div>
+    <div class="composer"><label for="reply-text">Antwort an <b>${esc(it.reply_address)}</b></label>
+      <textarea id="reply-text" rows="9">${esc(draftOf(it.uid))}</textarea>
+      <div class="actions"><span class="hint">Geht genau so raus, im Namen von ${esc(inq.signatur.split("\n")[1] || "")} und im selben E-Mail-Verlauf.</span><button class="btn btn-primary" id="reply-send">Antwort senden</button></div></div>`}`;
 }
 
+const HOW = [["mail", "Anschreiben", "ImmoRadar bittet die Anbieter der passenden Wohnungen um alle Unterlagen, je Objekt einmal."],
+  ["clock", "Antworten", "Antworten erscheinen hier von selbst, mit Status. Ihr könnt beide direkt zurückschreiben."],
+  ["folder", "Unterlagen", "PDFs werden nach Art sortiert, auf dem Mac gespeichert und sind für euch beide online sichtbar."]];
+
 function renderInquiries() {
-  const count = (f) => inq.items.filter((i) => f === "alle" || i.shown_state === f).length;
-  const filters = [["alle", "Alle"], ...Object.entries(INQ).map(([k, v]) => [k, v[0]])].filter(([k]) => k === "alle" || k === inq.filter || count(k));
-  $("#inq-filter").innerHTML = filters.map(([k, l]) => `<button class="seg ${inq.filter === k ? "on" : ""}" data-filter="${k}">${l} (${count(k)})</button>`).join("");
-  const errors = (inq.fehler || []).filter((f) => !inq.hidden.includes(f.id));
-  $("#inq-errors").innerHTML = errors.map((f) => `<div class="notice err"><span><b>Nicht ausgeführt${f.person ? ` (${esc(f.person)}, ${ago(f.at)})` : ""}:</b> ${esc(f.note)}${f.title ? ` – ${esc(f.title)}` : ""}</span><button class="btn small" data-hide="${esc(f.id)}">Verstanden</button></div>`).join("");
+  const n = (f) => inq.items.filter((i) => f === "alle" || i.shown_state === f).length;
+  const filters = [["alle", "Alle"], ...Object.entries(INQ).map(([k, v]) => [k, v[0]])].filter(([k]) => k === "alle" || k === inq.filter || n(k));
+  $("#inq-filter").hidden = !inq.items.length;
+  setHtml($("#inq-filter"), filters.map(([k, l]) => `<button class="seg ${inq.filter === k ? "on" : ""}" data-filter="${k}" aria-pressed="${inq.filter === k}">${l}<small>${n(k)}</small></button>`).join(""));
+  setHtml($("#inq-auto"), `<span class="status ${inq.auto ? "ok" : "idle"}">Automatischer Versand ist ${inq.auto ? "an" : "aus"}</span>`);
+  setHtml($("#inq-errors"), openErrors(inq.fehler).map((f) => `<div class="notice err"><span><b>Nicht ausgeführt${f.person ? ` (${esc(f.person)}, ${ago(f.at)})` : ""}:</b> ${esc(f.note)}${f.title ? ` – ${esc(f.title)}` : ""}</span><button class="btn small" data-hide="${esc(f.id)}">Verstanden</button></div>`).join(""));
   const items = inq.items.filter((i) => inq.filter === "alle" || i.shown_state === inq.filter).sort((a, b) => (lastOf(a) < lastOf(b) ? 1 : -1));
   $("#post").classList.toggle("none", !items.length);
-  $("#inq-list").innerHTML = items.length ? items.map(rowHtml).join("") : inq.items.length
-    ? '<div class="empty"><h3>Nichts in dieser Auswahl</h3></div>'
-    : `<div class="empty"><h3>Noch keine Anfrage gesendet</h3>${inq.auto ? "Nach dem nächsten Lauf um 6 Uhr stehen hier die angeschriebenen Objekte." : "Der automatische Versand ist aus. Sobald er freigegeben ist, stehen hier alle angeschriebenen Objekte mit Mails und Unterlagen."}</div>`;
   if (!items.some((i) => i.uid === inq.open)) inq.open = null;
   if (!inq.open && items.length && !items[0].unseen && matchMedia("(min-width: 1001px)").matches) inq.open = items[0].uid;
+  $("#inq-list").innerHTML = items.length ? items.map(rowHtml).join("") : inq.items.length
+    ? '<div class="empty"><h3>Nichts in dieser Auswahl</h3></div>'
+    : `<div class="how"><h2>Noch niemand angeschrieben</h2><p>${inq.auto ? "Nach der nächsten Suche stehen hier die angeschriebenen Objekte." : "Der automatische Versand ist aus. Sobald er freigegeben ist, läuft es so:"}</p>
+      <ol>${HOW.map(([ic, title, text]) => `<li><span class="badge-icon blue">${icon(ic)}</span><b>${title}</b><span>${text}</span></li>`).join("")}</ol></div>`;
   renderDetail();
 }
 
@@ -204,7 +214,7 @@ function renderDetail() {
   const it = inq.items.find((x) => x.uid === inq.open);
   $("#post").classList.toggle("open", !!it);
   $$("#inq-list .inq-row").forEach((r) => r.classList.toggle("on", r.dataset.uid === inq.open));
-  if (!it) { $("#inq-detail").innerHTML = inq.items.length ? '<div class="empty">Wähle links ein Objekt aus.</div>' : ""; return; }
+  if (!it) { $("#inq-detail").innerHTML = inq.items.length ? '<div class="empty">Wähle links ein Objekt aus.</div>' : ""; $("#inq-detail").dataset.uid = ""; return; }
   remember(it.documents);
   const box = $("#inq-detail"), old = $("#reply-text"), focus = old && document.activeElement === old ? [old.selectionStart, old.selectionEnd] : null;
   const same = box.dataset.uid === it.uid && box.dataset.tab === inq.tab, top = box.scrollTop;
@@ -233,7 +243,7 @@ export async function showInquiry(uid) {
 
 async function sendReply() {
   const it = inq.items.find((x) => x.uid === inq.open), text = $("#reply-text").value.trim(), btn = $("#reply-send");
-  if (text === `Guten Tag,\n\n\n\n${inq.signatur}`.trim() || text.length < 5) { toast("Bitte erst deine Antwort schreiben"); $("#reply-text").focus(); return; }
+  if (text === emptyDraft().trim() || text.length < 5) { toast("Bitte erst deine Antwort schreiben"); $("#reply-text").focus(); return; }
   if (!confirm(`Antwort jetzt an ${it.reply_address} senden?`)) return;
   if (!inq.ids.has(it.uid)) inq.ids.set(it.uid, randomId());        // dieselbe Kennung bei einem zweiten Versuch
   btn.disabled = true; btn.textContent = "Wird gesendet …";
@@ -271,16 +281,17 @@ function renderDocuments() {
     return { ...it, docs, show: lib.kind || words.length ? docs.length : true };
   }).filter((it) => it.show);
   if (!lib.touched && items.length) lib.open = new Set(items.filter((i) => i.documents.length).slice(0, 3).map((i) => i.uid));
-  const searching = lib.kind || words.length;
+  const searching = lib.kind || words.length, wanted = kinds.filter((k) => k.wanted);
+  $("#doc-bar").hidden = !all.length;
   $("#doc-list").innerHTML = items.map((it) => {
-    const n = it.documents.filter((d) => d.kind !== "aussortiert").length;
-    return `<details class="inq" data-uid="${esc(it.uid)}" ${searching || lib.open.has(it.uid) ? "open" : ""}>
-      <summary><div class="inq-main"><div class="inq-title">${esc(it.title)}</div><div class="inq-meta">${esc(factsOf(it))}${it.sent_at ? ` · angefragt am ${fmtDay(it.sent_at)}` : ""}</div></div>
-        <div class="inq-side"><span class="status ${n ? "ok" : "idle"}">${n ? `${n} ${n === 1 ? "Unterlage" : "Unterlagen"}` : "Noch nichts da"}</span></div></summary>
-      <div class="inq-body">${docsHtml(it.uid, it.docs)}
-        <div class="actions wrap"><button class="btn small" data-open-listing>Zum Objekt</button>${it.sent_at ? '<button class="btn small" data-open-mails>E-Mails ansehen</button>' : ""}</div></div></details>`;
+    const n = useful(it.documents).length, there = wanted.filter((k) => it.documents.some((d) => d.kind === k.key)).length;
+    return `<details class="object" data-uid="${esc(it.uid)}" ${searching || lib.open.has(it.uid) ? "open" : ""}>
+      <summary><span class="row-main"><span class="object-title">${esc(it.title)}</span><span class="row-sub">${esc(factsOf(it))}${it.sent_at ? ` · angefragt am ${fmtDay(it.sent_at)}` : ""}</span></span>
+        <span class="row-side">${n ? `${files(n)}<br><small>${there} von ${wanted.length} wichtigen da</small>` : "Noch nichts da"}</span><span class="chev">${icon("chevron")}</span></summary>
+      <div class="object-body">${docsHtml(it.uid, it.docs)}
+        <div class="actions wrap"><button class="link" data-open-listing>Zum Objekt</button>${it.sent_at ? '<button class="link" data-open-mails>E-Mails ansehen</button>' : ""}</div></div></details>`;
   }).join("") || (lib.items.length ? '<div class="empty"><h3>Nichts gefunden</h3></div>'
-    : '<div class="empty"><h3>Noch keine Unterlagen</h3>Sobald ein Anbieter antwortet, werden seine Anhänge hier nach Art sortiert. Eigene Dateien kannst du in jedem Angebot unter „Unterlagen“ hinzufügen.</div>');
+    : '<div class="empty"><h3>Noch keine Unterlagen</h3>Sobald ein Anbieter antwortet, werden seine Anhänge hier nach Art sortiert.<br>Eigene Dateien könnt ihr in jedem Angebot unter „Unterlagen“ hinzufügen.</div>');
 }
 
 // ------------------------------------------------------------------ Unterlagen im Angebot
@@ -291,7 +302,7 @@ export async function drawerDocs(uid) {
   kinds = r.arten;
   const it = r.items.find((x) => x.uid === uid), docs = it?.documents || [];
   remember(docs);
-  box.innerHTML = `<h3>Unterlagen ${docs.length ? `<small>${docs.length}</small>` : ""}</h3>${docsHtml(uid, docs)}${it?.sent_at ? '<button class="btn small" data-open-mails style="margin-top:10px">E-Mails ansehen</button>' : ""}`;
+  box.innerHTML = `<h3>Unterlagen${it?.sent_at ? '<button class="link" data-open-mails>E-Mails ansehen</button>' : ""}</h3>${docsHtml(uid, docs)}`;
   if (!box.dataset.bound) {
     box.dataset.bound = "1";
     bindDocs(box, () => { drawerDocs(uid).catch((e) => toast(e.message)); app.refreshStats(); });
@@ -310,6 +321,7 @@ export function initPost(functions) {
   $("#inq-errors").addEventListener("click", (e) => {
     const id = e.target.dataset.hide;
     if (!id) return;
+    e.stopPropagation();
     inq.hidden = [...inq.hidden, id].slice(-100);
     localStorage.setItem("immo_fehler_weg", JSON.stringify(inq.hidden));
     renderInquiries();
@@ -321,16 +333,15 @@ export function initPost(functions) {
     const t = e.target, uid = inq.open;
     if (t.closest("[data-back]")) { inq.open = null; $("#post").classList.remove("open"); $$("#inq-list .inq-row").forEach((r) => r.classList.remove("on")); return; }
     if (t.closest("[data-open-listing]")) { app.openDrawer(uid); return; }
-    const tab = t.closest("[data-tab]")?.dataset.tab;
-    if (tab && t.closest(".tabs")) { inq.tab = tab; renderDetail(); return; }
-    const st = t.closest("[data-state]")?.dataset.state;
-    if (st) run(() => patch(`/api/inquiries/${encodeURIComponent(uid)}`, { state: st }), CLOUD ? later() : "Status gespeichert");
+    const tab = t.closest("button[data-tab]")?.dataset.tab;
+    if (tab) { inq.tab = tab; renderDetail(); return; }
     if (t.dataset.assign) run(() => patch("/api/messages", { message_id: t.dataset.message, uid: t.dataset.assign }), "Zuordnung bestätigt");
     if (t.id === "reply-send") sendReply();
   });
   box.addEventListener("change", (e) => {
     const { move } = e.target.dataset;
     if (move && e.target.value) run(() => patch("/api/messages", { message_id: move, uid: e.target.value }), "Mail und Anhänge verschoben");
+    if ("state" in e.target.dataset) run(() => patch(`/api/inquiries/${encodeURIComponent(inq.open)}`, { state: e.target.value }), CLOUD ? later() : "Status gespeichert");
   });
   box.addEventListener("input", (e) => { if (e.target.id === "reply-text") inq.drafts.set(inq.open, e.target.value); });
   box.addEventListener("focusin", (e) => {

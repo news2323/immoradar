@@ -1,13 +1,15 @@
 // ImmoRadar Dashboard – ohne Build-Schritt, reines ES-Modul.
 // Derselbe Code läuft am Mac und online; woher die Daten kommen, regelt cloud.js.
-import { $, $$, esc, fmtEur, fmtNum, pct, ago, fmtDate, toast } from "./util.js?v=2e2dd57903";
-import { CLOUD, api, refresh, macState, person, logout, NeedLogin, showLogin } from "./cloud.js?v=2e2dd57903";
-import { initPost, loadInquiries, loadDocuments, drawerDocs, closeViewer, isWriting } from "./post.js?v=2e2dd57903";
+import { $, $$, esc, fmtEur, fmtNum, pct, count, ago, fmtDate, fmtWhen, icon, setHtml, toast, placeOf, photoHtml, realPhoto, keyword, coverOf, meterHtml } from "./util.js?v=9a8702144e";
+import { CLOUD, api, refresh, macState, person, logout, NeedLogin, showLogin } from "./cloud.js?v=9a8702144e";
+import { initPost, loadInquiries, loadDocuments, drawerDocs, closeViewer, isWriting } from "./post.js?v=9a8702144e";
+import { initStart, loadStart, renderTiles, countsOf, topLabel } from "./start.js?v=9a8702144e";
 
 let online = null;       // Seite „Online-Zugang“, gibt es nur am Mac
 
+const NO_FILTERS = { q: "", group: "", property_type: "", source: "", price_max: "", area_min: "" };
 const state = {
-  view: "angebote",
+  view: "",
   config: null,
   stats: null,
   status: null,
@@ -15,39 +17,28 @@ const state = {
   total: 0,
   offset: 0,
   pageSize: 40,
-  filters: { q: "", property_type: "", source: "", price_max: "", area_min: "", sort: "score", only_top: false, only_new: false },
+  filters: { ...NO_FILTERS, sort: "beste" },
   wasRunning: false,
 };
 
-// ------------------------------------------------------------------ helpers
-const ICON = {
-  star: '<svg viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/></svg>',
-  x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
-  ext: '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>',
-  pin: '<svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>',
-  home: '<svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5M5 9v11h14V9"/></svg>',
-  undo: '<svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3"/></svg>',
-};
-
+const STATUS_NAMES = { neu: "Neu", favorit: "Gemerkt", kontaktiert: "Kontaktiert", besichtigt: "Besichtigt", verworfen: "Verworfen" };
 const nearFrom = () => state.stats?.near_from ?? 0.8;
 const sourceLabel = (key) => state.config?.sources?.[key] || key;
 const typeLabel = (key) => state.config?.property_types?.[key] || key || "–";
-function scoreClass(score) {
-  const top = state.stats?.top_threshold ?? 70;
-  if (score == null) return "low";
-  return score >= top ? "high" : score >= 50 ? "mid" : "low";
-}
+const remembered = { get: (k) => { try { return localStorage.getItem(k); } catch (_) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (_) { /* egal */ } } };
 
-// ------------------------------------------------------------------- views
+// ------------------------------------------------------------------- Seiten
 const VIEWS = {
-  angebote: { title: "Angebote", sub: "Alle aktiven Kaufangebote aus euren Suchprofilen, nach Deal-Score sortiert.", section: "angebote" },
-  favoriten: { title: "Merkliste", sub: "Angebote, die ihr euch gemerkt habt – inklusive Status und Notizen.", section: "angebote" },
-  anfragen: { title: "Anfragen", sub: "Der ganze E-Mail-Verkehr zu den angeschriebenen Objekten. Antworten könnt ihr gleich hier.", section: "anfragen" },
+  uebersicht: { title: "Übersicht", section: "uebersicht" },
+  angebote: { title: "Angebote", sub: "Wohnungen aus euren Suchprofilen. Die Prozentzahl sagt, wie weit die Miete die Kosten deckt.", section: "angebote" },
+  favoriten: { title: "Merkliste", sub: "Angebote, die ihr euch gemerkt habt.", section: "angebote" },
+  anfragen: { title: "Anfragen", sub: "Alle E-Mails zu den angeschriebenen Objekten. Antworten könnt ihr gleich hier.", section: "anfragen" },
   unterlagen: { title: "Unterlagen", sub: "Alle Dateien der Anbieter, nach Objekt und Art sortiert.", section: "unterlagen" },
-  quellen: { title: "Quellen & Läufe", sub: "Welche Portale angebunden sind, wie sie abgerufen werden und wie die letzten Läufe verliefen.", section: "quellen" },
-  bewertung: { title: "Bewertung", section: "bewertung", sub: CLOUD ? "Nach diesen Werten rechnet ImmoRadar."
-    : "Eigene Werte für die Rechnung einstellen, als Filter speichern und mit einem Klick wieder aktivieren." },
+  bewertung: { title: "Bewertung", section: "bewertung", sub: CLOUD ? "Nach diesen Werten rechnet ImmoRadar. Ändern lassen sie sich am Mac."
+    : "Stell ein, wie gerechnet wird. Jede Änderung bewertet sofort alle Angebote neu." },
+  quellen: { title: "Portale", sub: "Woher die Angebote kommen und wie die letzten Suchläufe waren.", section: "quellen" },
   online: { title: "Online-Zugang", sub: "Dasselbe Dashboard im Internet, für alle, die mitarbeiten.", section: "online" },
+  mehr: { title: "Mehr", section: "mehr" },
 };
 
 // Nicht (mehr) angemeldet → Anmeldefeld; alles andere als kurze Meldung
@@ -57,80 +48,89 @@ function problem(e) {
 }
 
 function setView(view) {
+  const v = VIEWS[view], item = $(`.nav-item[data-view="${view}"]`), underMore = !item.hasAttribute("data-tab");
+  if (state.view !== view) window.scrollTo(0, 0);
   state.view = view;
-  const v = VIEWS[view];
-  $$(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
+  $$(".nav-item").forEach((b) => {
+    b.classList.toggle("active", b === item || (underMore && b.classList.contains("nav-more")));
+    if (b === item) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  });
+  $("#page-back").hidden = !underMore;
+  $("#page-eyebrow").textContent = view === "uebersicht" ? new Date().toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" }) : "";
   $("#page-title").textContent = v.title;
-  $("#page-sub").textContent = v.sub;
+  $("#page-sub").textContent = v.sub || "";
+  $$(".topbar-actions [data-for]").forEach((b) => (b.hidden = !b.dataset.for.split(" ").includes(view)));
   $$(".view").forEach((s) => (s.hidden = s.id !== `view-${v.section}`));
-  if (v.section === "angebote") {
-    $("#kpis").hidden = view === "favoriten";
+  if (view === "uebersicht") showStart().catch(problem);
+  else if (v.section === "angebote") {
+    $("#filters").hidden = view === "favoriten";
+    renderGroups();
     loadListings(true);
-  } else if (view === "anfragen") {
-    loadInquiries().catch(problem);
-  } else if (view === "unterlagen") {
-    loadDocuments().catch(problem);
-  } else if (view === "online") {
-    online.loadOnline(() => state.view === "online").catch(problem);
-  } else if (view === "quellen") {
-    renderSources();
-    loadRuns();
-  } else if (view === "bewertung") {
-    renderRules();
-  }
+  } else if (view === "anfragen") loadInquiries().catch(problem);
+  else if (view === "unterlagen") loadDocuments().catch(problem);
+  else if (view === "online") online.loadOnline(() => state.view === "online").catch(problem);
+  else if (view === "quellen") { renderSources(); loadRuns(); }
+  else if (view === "bewertung") renderRules();
+  else if (view === "mehr") renderMore();
   history.replaceState(null, "", `#${view}`);
 }
 
-// --------------------------------------------------------------------- kpis
-function renderKpis() {
+async function showStart() {
+  const n = await loadStart(state.stats, state.status);
+  if (state.view !== "uebersicht") return;
+  const lr = state.status?.last_run, when = lr?.finished_at || lr?.started_at;
+  $("#page-sub").textContent = [n ? `${count(n, "Punkt", "Punkte")} zu erledigen` : "Alles erledigt",
+    state.status?.running ? "Suche läuft gerade" : when && `letzte Suche ${fmtWhen(when)}`].filter(Boolean).join(" · ");
+}
+
+// ------------------------------------------------------------------- Zahlen in Leiste, Übersicht und Auswahl
+function renderCounts() {
   const s = state.stats;
   if (!s) return;
-  const items = [
-    { label: "Aktive Angebote", value: s.active, hint: s.by_source.map((x) => `${sourceLabel(x.source)} ${x.n}`).join(" · ") || "noch keine Daten" },
-    { label: "Neu (24 h)", value: s.new_24h, hint: "seit gestern hinzugekommen" },
-    s.top_rule === "reel"
-      ? { label: "Rechnung geht auf", value: s.top, hint: "Kaltmiete ≥ Bankrate + Rücklage", accent: true }
-      : { label: "Top-Deals", value: s.top, hint: `Score ≥ ${s.top_threshold}`, accent: true },
-    { label: "Knapp dran", value: s.near ?? "–", hint: `Miete deckt ${Math.round((s.near_from ?? 0.8) * 100)}–99 %` },
-    { label: "Preis gesenkt", value: s.price_drops, hint: "seit Erfassung" },
-  ];
-  $("#kpis").innerHTML = items.map((k) => `
-    <div class="kpi ${k.accent ? "accent" : ""}">
-      <div class="kpi-label">${esc(k.label)}</div>
-      <div class="kpi-value">${esc(k.value)}</div>
-      <div class="kpi-hint">${esc(k.hint)}</div>
-    </div>`).join("");
   $("#nav-count-active").textContent = s.active || "";
   $("#nav-count-fav").textContent = s.favorites || "";
-  $("#nav-count-replies").textContent = s.unseen_replies ? `${s.unseen_replies} neu` : "";
+  $("#nav-count-replies").textContent = s.unseen_replies || "";
   $("#nav-count-docs").textContent = s.documents || "";
+  renderTiles(s);
+  renderGroups();
 }
 
-// --------------------------------------------------------------------- list
+function renderGroups() {
+  const s = state.stats, n = countsOf(s);
+  const groups = [["", "Alle", s.active], ["top", topLabel(s), n.top], ["near", "Knapp dran", n.near], ["new", "Neu", n.new], ["dropped", "Preis gesenkt", n.dropped]];
+  setHtml($("#f-group"), groups.map(([key, label, k]) => `<button class="seg ${state.filters.group === key ? "on" : ""}" data-group="${key}" aria-pressed="${state.filters.group === key}">${label}<small>${(k ?? 0).toLocaleString("de-DE")}</small></button>`).join(""));
+}
+
+/** Von der Übersicht: genau die Angebote zeigen, die die Zahl dort meint. */
+function showGroup(group) {
+  resetFilters();
+  state.filters.group = group;
+  setView("angebote");
+}
+
+// --------------------------------------------------------------------- Liste
 function listingQuery() {
-  const f = state.filters;
-  const p = new URLSearchParams();
-  if (f.q) p.set("q", f.q);
-  if (f.property_type) p.set("property_type", f.property_type);
-  if (f.source) p.set("source", f.source);
-  if (f.price_max) p.set("price_max", f.price_max);
-  if (f.area_min) p.set("area_min", f.area_min);
-  if (f.only_top) p.set("only_top", "true");
-  if (f.only_new) p.set("only_new", "true");
-  if (state.view === "favoriten") p.set("user_status", "favorit");
-  p.set("sort", f.sort);
-  p.set("limit", state.pageSize);
-  p.set("offset", state.offset);
-  return p.toString();
+  const f = state.filters, p = new URLSearchParams({ sort: f.sort, limit: state.pageSize, offset: state.offset });
+  if (state.view === "favoriten") {        // Gemerktes bleibt sichtbar, auch wenn es offline geht
+    p.set("user_status", "favorit");
+    p.set("include_inactive", "true");
+    return p;
+  }
+  for (const key of ["q", "property_type", "source", "price_max", "area_min"]) if (f[key]) p.set(key, f[key]);
+  if (f.group) p.set(`only_${f.group}`, "true");
+  return p;
 }
 
+let listRun = 0;
 async function loadListings(reset = false) {
+  const run = ++listRun;
   if (reset) {
     state.offset = 0;
-    $("#list").innerHTML = '<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>';
+    $("#list").innerHTML = '<div class="skeleton"></div>'.repeat(4);
   }
   try {
     const data = await api(`/api/listings?${listingQuery()}`);
+    if (run !== listRun) return;          // inzwischen wurde schon etwas anderes gewählt
     state.items = reset ? data.items : state.items.concat(data.items);
     state.total = data.total;
     renderList();
@@ -140,161 +140,100 @@ async function loadListings(reset = false) {
 }
 
 function renderList() {
-  const list = $("#list");
-  $("#result-meta").innerHTML = `<span>${state.total.toLocaleString("de-DE")} Angebote</span><span>${state.status?.last_run ? `Stand: ${fmtDate(state.status.last_run.finished_at || state.status.last_run.started_at)}` : ""}</span>`;
-  if (!state.items.length) {
-    const running = state.status?.running;
-    list.innerHTML = state.view === "favoriten"
-      ? `<div class="empty"><h3>Noch nichts gemerkt</h3>Markiere Angebote mit dem Stern, dann erscheinen sie hier.</div>`
-      : `<div class="empty"><h3>${running ? "Suchlauf läuft …" : "Keine Angebote gefunden"}</h3>${running
-        ? "Die Portale werden gerade nacheinander abgefragt. Die ersten Ergebnisse erscheinen in wenigen Minuten."
-        : "Passe die Filter an oder starte einen neuen Suchlauf."}</div>`;
-    $("#btn-more").hidden = true;
-    return;
-  }
-  list.innerHTML = state.items.map(cardHtml).join("");
+  const list = $("#list"), f = state.filters, more = ["property_type", "source", "price_max", "area_min"].filter((k) => f[k]).length;
+  $("#result-meta").textContent = count(state.total, "Angebot", "Angebote");
+  $("#f-count").hidden = !more;
+  $("#f-count").textContent = more || "";
+  $("#f-reset").hidden = !more;
   $("#btn-more").hidden = state.items.length >= state.total;
+  $(".list-head").hidden = !state.items.length;
+  if (state.items.length) { list.innerHTML = state.items.map(cardHtml).join(""); return; }
+  list.innerHTML = state.view === "favoriten" ? `<div class="empty"><h3>Noch nichts gemerkt</h3>Tippe bei einem Angebot auf den Stern, dann steht es hier.</div>`
+    : state.status?.running && !state.stats.active ? `<div class="empty"><h3>Suche läuft …</h3>Die ersten Angebote erscheinen in wenigen Minuten.</div>`
+    : `<div class="empty"><h3>Nichts gefunden</h3>Mit dieser Auswahl gibt es gerade kein Angebot.<br><button class="btn small" data-reset>Alle Angebote zeigen</button></div>`;
 }
 
-function marketDelta(it) {
-  if (!it.price_per_sqm || !it.market_price_sqm) return "";
-  const d = (it.price_per_sqm - it.market_price_sqm) / it.market_price_sqm;
-  const cls = d <= -0.05 ? "good" : d >= 0.05 ? "bad" : "";
-  const sign = d > 0 ? "+" : "−";
-  return `<span class="delta ${cls}" title="Vergleich: ${fmtEur(it.market_price_sqm)}/m²">${sign}${Math.abs(Math.round(d * 100))} % vs. Markt</span>`;
-}
-
-// Reel-Rechnung: Kaltmiete vs. Bankrate + Rücklage
-function qcLine(it) {
-  const qc = it.quickcheck;
-  if (!qc) return "";
-  if (qc.ratio == null) return `<div class="qc na">Reel-Rechnung: keine Miete bekannt</div>`;
-  const kind = qc.rent_basis_kind === "ist" ? "Ist-Miete" : qc.rent_estimated_from_neighbour ? "Miete geschätzt" : "Mietspiegel";
-  const r = Math.round(qc.ratio * 100);
-  const cls = qc.passes ? "pass" : qc.ratio >= nearFrom() ? "near" : "";
-  const head = qc.passes ? `✓ Rechnung geht auf · ${r} %` : `${r} % gedeckt`;
-  return `<div class="qc ${cls}" title="${esc(qc.verdict)}"><b>${head}</b>
-    <span>${kind} ${fmtEur(qc.rent_net)} vs. ${fmtEur(qc.cost_month)}/Mon.</span>
-    ${qc.passes ? "" : `<span>geht auf bis ${fmtEur(qc.break_even_price)}</span>`}
-    ${(qc.warnings || []).length ? `<span class="warn">⚠ ${esc(qc.warnings.join(", "))}</span>` : ""}</div>`;
-}
-
-function qcPanel(it) {
-  const qc = it.quickcheck;
-  if (!qc) return `<div class="panel"><h3>Schnellcheck (Reel-Rechnung)</h3><p class="desc">Ohne Preis und Wohnfläche nicht berechenbar.</p></div>`;
-  const p = qc.params || {};
-  const num = (v) => String(v).replace(".", ",");
-  const pct = (v) => `${String(+(v * 100).toFixed(2)).replace(".", ",")} %`;
-  const row = (k, v, strong = false) => `<div class="qc-row ${strong ? "strong" : ""}"><span>${k}</span><b>${v}</b></div>`;
-  const rentKind = qc.rent_basis_kind === "ist" ? "Ist-Kaltmiete (lt. Inserat)" : qc.rent_estimated_from_neighbour ? "Kaltmiete (geschätzt)" : "Kaltmiete (lt. Mietspiegel)";
-  const verdictCls = qc.passes ? "pass" : qc.ratio != null && qc.ratio >= nearFrom() ? "near" : "fail";
-  return `<div class="panel">
-    <h3><span>Schnellcheck (Reel-Rechnung)</span><small>Werte unter „Bewertung“</small></h3>
-    <div class="qc-verdict ${verdictCls}">${esc(qc.verdict)}</div>
-    ${row(`Kaufpreis − ${Math.round(p.verhandlung * 100)} % Verhandlung`, fmtEur(qc.price_negotiated))}
-    ${p.zins != null ? row(`Zins ${pct(p.zins)} pro Jahr`, `${fmtEur(qc.zins_month)} / Mon.`) : ""}
-    ${p.tilgung != null ? row(`+ Tilgung ${pct(p.tilgung)} pro Jahr`, `${fmtEur(qc.tilgung_month)} / Mon.`) : ""}
-    ${row(p.zins != null ? "= Bankrate" : `× ${num(p.annuitaet)} ÷ 12 = Bankrate (Zins + Tilgung)`, `${fmtEur(qc.rate_month)} / Mon.`)}
-    ${row(`+ Rücklage Instandhaltung (${num(p.ruecklage_eur_qm_monat)} €/m²)`, `${fmtEur(qc.reserve_month)} / Mon.`)}
-    ${row("= Monatliche Belastung", `${fmtEur(qc.cost_month)} / Mon.`, true)}
-    ${row(rentKind, qc.rent_basis ? `${fmtEur(qc.rent_basis)} / Mon.` : "unbekannt")}
-    ${qc.rent_basis ? row(`− Mietausfallwagnis (${pct(p.mietausfall || 0)})`, `${fmtEur(qc.vacancy_month)} / Mon.`) + row("= Miete nach Ausfallwagnis", `${fmtEur(qc.rent_net)} / Mon.`, true) : ""}
-    ${qc.ratio != null ? row("Deckung", `${Math.round(qc.ratio * 100)} %`) : ""}
-    ${qc.break_even_price ? row("Rechnung geht auf bis Angebotspreis", fmtEur(qc.break_even_price)) : ""}
-    <p class="kpi-hint" style="margin:10px 0 0">
-      ${qc.rent_market ? `Vergleichsmiete: ${fmtNum(qc.rent_market_sqm)} €/m² = ${fmtEur(qc.rent_market)}/Mon.<br>${qc.rent_source_url ? `<a href="${esc(qc.rent_source_url)}" target="_blank" rel="noopener">${esc(qc.rent_source)}</a>` : esc(qc.rent_source || "")}, Baujahr ${qc.rent_year}${qc.rent_year_assumed ? " angenommen (steht nicht im Inserat)" : ""}.` : "Für diesen Ort liegt keine Vergleichsmiete vor."}
-      ${qc.rent_actual && qc.rent_potential != null ? `<br>Mietpotenzial: Ist-Miete liegt ${Math.abs(Math.round(qc.rent_potential * 100))} % ${qc.rent_potential >= 0 ? "unter" : "über"} dem Mietspiegel.` : ""}
-      ${qc.rented && qc.rent_basis_kind !== "ist" ? "<br>Laut Inserat vermietet – die Ist-Miete steht aber nicht drin. Beim Anbieter erfragen." : ""}
-      ${qc.hausgeld ? `<br>Hausgeld laut Inserat: ${fmtEur(qc.hausgeld)} / Mon.` : ""}
-    </p>
-    ${(qc.warnings || []).length ? `<p class="qc-warn">⚠ Im Inserat erwähnt: ${esc(qc.warnings.join(", "))}</p>` : ""}
-    <p class="kpi-hint" style="margin:10px 0 0"><b>Vor dem Kauf trotzdem prüfen:</b> Zustand und Baujahr, Lage, Hausgeld, Rücklagen der WEG, Protokolle der Eigentümerversammlungen, Kaufnebenkosten, eure Finanzierung.</p>
-  </div>`;
-}
-
-function badgesHtml(it) {
+function badgesHtml(it, all = false) {
   const b = [];
-  const isNew = Date.now() - new Date(it.first_seen).getTime() < 86400e3;
-  if (isNew) b.push('<span class="badge new">Neu</span>');
-  if (it.price_dropped && it.previous_price) b.push(`<span class="badge drop">Preis gesenkt · vorher ${fmtEur(it.previous_price)}</span>`);
-  if (it.commission_free) b.push('<span class="badge free">Provisionsfrei</span>');
-  if (it.seller_type === "privat") b.push('<span class="badge">Privat</span>');
-  if (it.extra?.auction) b.push('<span class="badge warn">Versteigerung</span>');
-  if (it.gross_yield) b.push(`<span class="badge free">Rendite ${pct(it.gross_yield)}</span>`);
-  if (it.rented) b.push('<span class="badge">Vermietet</span>');
-  const others = [...new Set((it.also_on || []).map((a) => (a.source === it.source ? "__self" : a.source)))];
-  others.forEach((s) => b.push(`<span class="badge">${s === "__self" ? "Mehrfach inseriert" : `Auch auf ${esc(sourceLabel(s))}`}</span>`));
   if (it.status === "inactive") b.push('<span class="badge gone">Nicht mehr online</span>');
-  if (["kontaktiert", "besichtigt"].includes(it.user_status)) b.push(`<span class="badge warn">${esc(it.user_status[0].toUpperCase() + it.user_status.slice(1))}</span>`);
-  return b.join("");
+  if (["kontaktiert", "besichtigt"].includes(it.user_status)) b.push(`<span class="badge mine">${STATUS_NAMES[it.user_status]}</span>`);
+  if (Date.now() - new Date(it.first_seen).getTime() < 86400e3) b.push('<span class="badge new">Neu</span>');
+  if (it.price_dropped && it.previous_price) b.push(`<span class="badge drop">Preis gesenkt, vorher ${fmtEur(it.previous_price)}</span>`);
+  if (it.extra?.auction) b.push('<span class="badge warn">Versteigerung</span>');
+  if (it.rented) b.push('<span class="badge">Vermietet</span>');
+  if (it.commission_free) b.push('<span class="badge">Provisionsfrei</span>');
+  if (it.seller_type === "privat") b.push('<span class="badge">Privat</span>');
+  if (all && it.gross_yield) b.push(`<span class="badge">Rendite ${pct(it.gross_yield)}</span>`);
+  return (all ? b : b.slice(0, 3)).join("");
 }
+
+function placeLine(it) {
+  const town = placeOf(it), district = /^\d/.test(it.district || "") ? "" : it.district;       // dort steht manchmal nur eine Entfernung
+  const first = (s) => s.split(/[ ,(-]/)[0], city = it.city && first(it.city) !== first(town) ? it.city : "";      // „Gundelfingen a. d. Donau“ nicht doppelt
+  const part = district && !town.includes(district) ? district : city;
+  const near = it.near_label && !it.near_label.startsWith("in ") ? it.near_label : "";
+  return [[it.zip, town].filter(Boolean).join(" ") + (part ? `, ${part}` : ""), near].filter(Boolean).join(" · ");
+}
+
+const coverHtml = (c) => `<div class="cover ${c.cls}">${c.percent == null ? "" : `<b>${c.percent} %</b>`}<span title="${esc(c.label)}">${esc(c.label)}</span>${c.percent == null ? "" : meterHtml(c)}</div>`;
 
 function cardHtml(it) {
-  const town = it.municipality || it.city;
-  const loc = [it.zip, town, it.city && it.city !== town ? `(${it.city})` : it.district && it.district !== town ? `(${it.district})` : ""].filter(Boolean).join(" ")
-    + (it.near_label ? ` · ${it.near_label}` : "");
-  const facts = [
-    it.living_area ? `<span class="fact"><b>${fmtNum(it.living_area)}</b> m²</span>` : "",
-    it.rooms ? `<span class="fact"><b>${fmtNum(it.rooms)}</b> Zi.</span>` : "",
-    it.plot_area ? `<span class="fact"><b>${fmtNum(it.plot_area)}</b> m² Grund</span>` : "",
-    it.price_per_sqm ? `<span class="fact"><b>${fmtEur(it.price_per_sqm)}</b>/m²</span>` : "",
-    marketDelta(it),
-  ].join("");
   const fav = it.user_status === "favorit";
-  return `
-  <article class="card ${it.is_top ? "top" : ""}" data-uid="${esc(it.uid)}" tabindex="0">
-    <div class="thumb">
-      ${it.image_url ? `<img src="${esc(it.image_url)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}
-      <div class="placeholder" ${it.image_url ? 'style="z-index:-1"' : ""}>${ICON.home}</div>
-      <span class="src-tag">${esc(sourceLabel(it.source))}</span>
-    </div>
-    <div class="card-body">
+  const size = [it.living_area && `${fmtNum(it.living_area)} m²`, it.rooms && `${fmtNum(it.rooms)} Zi.`].filter(Boolean).join(" · ");
+  const kind = it.property_type && it.property_type !== "wohnung" ? ` · ${esc(typeLabel(it.property_type))}` : "";
+  return `<article class="card" data-uid="${esc(it.uid)}" tabindex="0">
+    ${photoHtml(it)}
+    <div class="card-text">
       <h3 class="card-title">${esc(it.title || "Ohne Titel")}</h3>
-      <div class="card-loc">${ICON.pin}<span>${esc(loc || "Ort unbekannt")} · ${esc(typeLabel(it.property_type))}</span></div>
-      <div class="facts">
-        <span class="price">${fmtEur(it.price)}${it.price_note ? `<small>${esc(it.price_note)}</small>` : ""}</span>
-        ${facts}
-      </div>
-      ${qcLine(it)}
+      <div class="card-place">${esc(placeLine(it))}${kind} · <a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer" data-act="open" title="Inserat öffnen">${esc(sourceLabel(it.source))}</a></div>
       <div class="badges">${badgesHtml(it)}</div>
     </div>
-    <div class="card-side">
-      <div class="score" title="Deal-Score · Datenbasis ${Math.round((it.score_coverage || 0) * 100)} %">
-        <span class="score-val ${scoreClass(it.score)}">${it.score == null ? "–" : Math.round(it.score)}</span>
-        <span class="score-cap">Datenbasis ${Math.round((it.score_coverage || 0) * 100)} %</span>
-      </div>
-      <div class="actions">
-        <button class="icon-btn ${fav ? "on" : ""}" data-act="fav" aria-label="${fav ? "Von Merkliste entfernen" : "Merken"}" title="${fav ? "Von Merkliste entfernen" : "Merken"}">${ICON.star}</button>
-        <button class="icon-btn" data-act="hide" aria-label="Verwerfen" title="Verwerfen">${ICON.x}</button>
-        <a class="icon-btn" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer" data-act="open" aria-label="Beim Portal öffnen" title="Beim Portal öffnen">${ICON.ext}</a>
-      </div>
+    <div class="card-price"><b>${fmtEur(it.price)}${it.price_note ? ` <small>${esc(it.price_note)}</small>` : ""}</b><span>${size}</span><span>${it.price_per_sqm ? `${fmtEur(it.price_per_sqm)}/m²` : ""}</span></div>
+    ${coverHtml(coverOf(it, nearFrom()))}
+    <div class="card-actions">
+      <button class="icon-btn star ${fav ? "on" : ""}" data-act="fav" aria-pressed="${fav}" aria-label="Merken" title="${fav ? "Von der Merkliste nehmen" : "Merken"}">${icon("star")}</button>
+      <button class="icon-btn" data-act="hide" aria-label="Verwerfen" title="Verwerfen">${icon("close")}</button>
     </div>
   </article>`;
 }
 
-async function setUserStatus(uid, status, opts = {}) {
+async function setUserStatus(uid, status, silent = false) {
   await api(`/api/listings/${encodeURIComponent(uid)}`, { method: "PATCH", body: JSON.stringify({ user_status: status }) });
   const it = state.items.find((x) => x.uid === uid);
   if (it) it.user_status = status;
-  if (!opts.silent) {
-    toast(status === "favorit" ? "Zur Merkliste hinzugefügt" : status === "verworfen" ? "Angebot verworfen" : "Status gespeichert");
-  }
+  if (!silent) toast(status === "favorit" ? "Steht jetzt auf der Merkliste" : status === "verworfen" ? "Angebot verworfen" : "Status gespeichert");
   refreshStats();
 }
 
-// ------------------------------------------------------------------- drawer
+/** Zeile nach einer Änderung neu zeichnen oder aus der Liste nehmen. */
+function updateCard(uid) {
+  const card = $(`.card[data-uid="${CSS.escape(uid)}"]`), it = state.items.find((x) => x.uid === uid);
+  if (!card || !it) return;
+  const gone = state.view === "favoriten" ? it.user_status !== "favorit" : it.user_status === "verworfen";
+  if (!gone) { card.outerHTML = cardHtml(it); return; }
+  state.items = state.items.filter((x) => x !== it);
+  state.total -= 1;
+  if (state.items.length) { card.remove(); $("#result-meta").textContent = count(state.total, "Angebot", "Angebote"); } else renderList();
+}
+
+// ------------------------------------------------------------------- Details
+let backTo = null;       // Element, das vor dem Öffnen den Fokus hatte
 async function openDrawer(uid) {
   const drawer = $("#drawer");
-  drawer.innerHTML = '<div class="drawer-body"><div class="skeleton"></div></div>';
+  if (!drawer.classList.contains("open")) backTo = document.activeElement;
+  drawer.innerHTML = '<div class="drawer-body"><div class="skeleton tall"></div><div class="skeleton"></div></div>';
   drawer.classList.add("open");
   drawer.setAttribute("aria-hidden", "false");
   $("#drawer-backdrop").hidden = false;
   try {
     const it = await api(`/api/listings/${encodeURIComponent(uid)}/detail`);
     drawer.innerHTML = drawerHtml(it);
+    drawer.scrollTop = 0;
     bindDrawer(it);
+    $("#drawer-close").focus({ preventScroll: true });
   } catch (e) {
-    drawer.innerHTML = `<div class="drawer-body"><div class="empty"><h3>Fehler</h3>${esc(e.message)}</div></div>`;
+    drawer.innerHTML = `<div class="drawer-head"><span></span><button class="icon-btn fill" id="drawer-close" aria-label="Schließen">${icon("close")}</button></div><div class="drawer-body"><div class="empty"><h3>Konnte nicht laden</h3>${esc(e.message)}</div></div>`;
+    $("#drawer-close").onclick = closeDrawer;
   }
 }
 
@@ -302,6 +241,8 @@ function closeDrawer() {
   $("#drawer").classList.remove("open");
   $("#drawer").setAttribute("aria-hidden", "true");
   $("#drawer-backdrop").hidden = true;
+  if (backTo?.isConnected) backTo.focus({ preventScroll: true });
+  backTo = null;
 }
 
 function sparkline(history) {
@@ -309,98 +250,135 @@ function sparkline(history) {
   const vals = history.map((h) => h.price);
   const min = Math.min(...vals), max = Math.max(...vals), span = max - min || 1;
   const pts = vals.map((v, i) => `${(i / (vals.length - 1)) * 100},${50 - ((v - min) / span) * 44 - 3}`).join(" ");
-  return `<svg class="spark" viewBox="0 0 100 50" preserveAspectRatio="none"><polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
+  return `<svg class="spark" viewBox="0 0 100 50" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts}"/></svg>`;
 }
 
-function drawerHtml(it) {
-  const imgs = (it.extra?.images?.length ? it.extra.images : [it.image_url]).filter(Boolean);
-  const loc = [it.street, it.zip, it.city, it.district && it.district !== it.city ? `(${it.district})` : ""].filter(Boolean).join(" ");
+const lineHtml = (k, v, strong = false) => `<div class="line ${strong ? "strong" : ""}"><span>${k}</span><b>${v}</b></div>`;
+
+function verdictOf(qc) {
+  const gap = fmtEur(Math.abs(qc.gap_month));
+  if (qc.ratio == null) return "Keine Miete bekannt, deshalb nicht berechenbar.";
+  if (qc.passes) return `Die Rechnung geht auf. Die Miete liegt im Monat <b>${gap}</b> über den Kosten.`;
+  if (qc.math_passes) return `Rechnerisch ginge es auf. Vorher klären: ${esc(qc.blocked_by.map(keyword).join(", "))}`;
+  return `Die Rechnung geht nicht auf. Im Monat fehlen <b>${gap}</b>.${qc.break_even_price ? ` Sie geht auf bis zu einem Angebotspreis von <b>${fmtEur(qc.break_even_price)}</b>.` : ""}`;
+}
+
+function checkPanel(it) {
+  const qc = it.quickcheck;
+  if (!qc) return `<section class="panel"><h3>Rechnung</h3><p class="hint">Ohne Preis und Wohnfläche nicht berechenbar.</p></section>`;
+  const p = qc.params || {}, c = coverOf(it, nearFrom());
+  const de = (v) => String(v).replace(".", ","), share = (v) => `${de(+(v * 100).toFixed(2))} %`, month = (v) => `${fmtEur(v)} / Mon.`;
+  const kind = qc.rent_basis_kind === "ist" ? "Kaltmiete laut Inserat" : qc.rent_estimated_from_neighbour ? "Kaltmiete, geschätzt" : "Kaltmiete laut Mietspiegel";
+  const max = Math.max(qc.rent_net || 0, qc.cost_month || 0) || 1;
+  const mentioned = [...new Set((qc.warnings || []).filter((w) => w === "zum ausbau" || !w.includes(" ")).map(keyword))];
+  const bar = (label, v, cls) => `<div class="compare ${cls}"><span>${label}</span><b>${month(v)}</b><i><i style="width:${Math.max(1, Math.round((v / max) * 100))}%"></i></i></div>`;
+  const notes = [
+    qc.rent_market ? `Vergleichsmiete ${fmtNum(qc.rent_market_sqm)} €/m² = ${fmtEur(qc.rent_market)} im Monat (${qc.rent_source_url ? `<a href="${esc(qc.rent_source_url)}" target="_blank" rel="noopener">${esc(qc.rent_source)}</a>` : esc(qc.rent_source || "")}, Baujahr ${qc.rent_year}${qc.rent_year_assumed ? " angenommen, steht nicht im Inserat" : ""}).` : "Für diesen Ort liegt keine Vergleichsmiete vor.",
+    qc.rent_actual && qc.rent_potential != null ? `Die Miete liegt ${Math.abs(Math.round(qc.rent_potential * 100))} % ${qc.rent_potential >= 0 ? "unter" : "über"} dem Mietspiegel.` : "",
+    qc.rented && qc.rent_basis_kind !== "ist" ? "Laut Inserat vermietet, die Miete steht aber nicht drin. Beim Anbieter erfragen." : "",
+    qc.hausgeld ? `Hausgeld laut Inserat: ${month(qc.hausgeld)}` : "",
+  ].filter(Boolean);
+  return `<section class="panel check">
+    <h3>Rechnung</h3>
+    <div class="check-top ${c.cls}">${c.percent == null ? "" : `<span class="check-num">${c.percent} %</span>`}<p>${verdictOf(qc)}</p></div>
+    ${qc.rent_net != null ? bar("Miete nach Ausfallwagnis", qc.rent_net, c.cls) + bar("Kosten", qc.cost_month, "cost") : ""}
+    ${mentioned.length ? `<p class="caution">${icon("alert")}<span>Im Inserat erwähnt: ${esc(mentioned.join(", "))}</span></p>` : ""}
+    <details class="fold" data-fold="rechnung" ${remembered.get("immo_rechnung") === "1" ? "open" : ""}><summary>So wird gerechnet${icon("chevron")}</summary>
+      ${lineHtml(`Kaufpreis − ${Math.round(p.verhandlung * 100)} % Verhandlung`, fmtEur(qc.price_negotiated))}
+      ${p.zins != null ? lineHtml(`Zins ${share(p.zins)} im Jahr`, month(qc.zins_month)) : ""}
+      ${p.tilgung != null ? lineHtml(`Tilgung ${share(p.tilgung)} im Jahr`, month(qc.tilgung_month)) : ""}
+      ${lineHtml(p.zins != null ? "Bankrate" : `Bankrate (Zins + Tilgung ${share(p.annuitaet)})`, month(qc.rate_month))}
+      ${lineHtml(`Rücklage Instandhaltung (${de(p.ruecklage_eur_qm_monat)} €/m²)`, month(qc.reserve_month))}
+      ${lineHtml("Kosten im Monat", month(qc.cost_month), true)}
+      ${lineHtml(kind, qc.rent_basis ? month(qc.rent_basis) : "unbekannt")}
+      ${qc.rent_basis ? lineHtml(`Mietausfallwagnis (${share(p.mietausfall || 0)})`, `− ${month(qc.vacancy_month)}`) + lineHtml("Miete nach Ausfallwagnis", month(qc.rent_net), true) : ""}
+      ${qc.break_even_price ? lineHtml("Geht auf bis Angebotspreis", fmtEur(qc.break_even_price)) : ""}
+      <p class="hint">${notes.join("<br>")}</p>
+      <p class="hint">Vor dem Kauf trotzdem prüfen: Zustand, Lage, Hausgeld, Rücklagen der WEG, Protokolle der Eigentümerversammlungen, Kaufnebenkosten und eure Finanzierung.</p>
+    </details>
+  </section>`;
+}
+
+function factsPanel(it) {
+  const market = it.price_per_sqm && it.market_price_sqm ? Math.round((it.price_per_sqm / it.market_price_sqm - 1) * 100) : null;
   const facts = [
-    ["Kaufpreis", fmtEur(it.price) + (it.price_note ? ` ${it.price_note}` : "")],
-    ["Wohnfläche", it.living_area ? `${fmtNum(it.living_area)} m²` : "–"],
-    ["Zimmer", fmtNum(it.rooms)],
-    ["Preis pro m²", it.price_per_sqm ? fmtEur(it.price_per_sqm) : "–"],
-    ["Markt €/m²", it.market_price_sqm ? fmtEur(it.market_price_sqm) : "–"],
-    ["Grundstück", it.plot_area ? `${fmtNum(it.plot_area)} m²` : "–"],
     ["Objektart", typeLabel(it.property_type)],
-    ["Anbieter", it.seller_type ? `${it.seller_type[0].toUpperCase()}${it.seller_type.slice(1)}` : "–"],
-    ["Provision", it.commission_free == null ? "unbekannt" : it.commission_free ? "provisionsfrei" : "mit Provision"],
-    ["Energieklasse", it.energy_class || "–"],
-    ["Miete (lt. Inserat)", it.rent_monthly ? `${fmtEur(it.rent_monthly)} / Monat` : "–"],
-    ["Vermietet", it.rented == null ? "unbekannt" : it.rented ? "ja" : "nein"],
-    ["Hausgeld", it.hausgeld ? `${fmtEur(it.hausgeld)} / Monat` : "–"],
-    ["Baujahr", it.year_built || "–"],
-    ["Lage", it.near_label || "–"],
-  ];
-  const crits = (it.score_breakdown || []).map((c) => {
-    const frac = c.points == null ? 0 : c.points / (c.weight || 1);
-    return `<div class="crit ${c.points == null ? "na" : ""}">
-      <div class="name">${esc(c.label)}<small>${esc(c.detail || "")}</small></div>
-      <div class="bar"><i style="width:${Math.round(frac * 100)}%"></i></div>
-      <div class="pts">${c.points == null ? "n. v." : `${fmtNum(c.points)} / ${fmtNum(c.weight)}`}</div>
-    </div>`;
-  }).join("");
-  const statuses = state.config?.user_statuses || ["neu", "favorit", "kontaktiert", "besichtigt", "verworfen"];
-  const history = it.price_history || [];
+    ["Baujahr", it.year_built],
+    ["Grundstück", it.plot_area && `${fmtNum(it.plot_area)} m²`],
+    ["Vermietet", it.rented == null ? "" : it.rented ? "ja" : "nein"],
+    ["Miete laut Inserat", it.rent_monthly && `${fmtEur(it.rent_monthly)} / Mon.`],
+    ["Hausgeld", it.hausgeld && `${fmtEur(it.hausgeld)} / Mon.`],
+    ["Energieklasse", it.energy_class],
+    ["Vergleichspreis", it.market_price_sqm && `${fmtEur(it.market_price_sqm)}/m²${market == null ? "" : ` (${market > 0 ? "+" : "−"}${Math.abs(market)} %)`}`],
+    ["Anbieter", it.seller_type && `${it.seller_type[0].toUpperCase()}${it.seller_type.slice(1)}`],
+    ["Provision", it.commission_free == null ? "" : it.commission_free ? "keine" : "ja"],
+    ["Lage", it.near_label],
+    ["Erfasst", fmtWhen(it.first_seen)],
+  ].filter(([, v]) => v);
+  return `<section class="panel"><h3>Angaben</h3><div class="facts">${facts.map(([k, v]) => lineHtml(esc(k), esc(v))).join("")}</div></section>`;
+}
+
+function scorePanel(it) {
+  const rows = (it.score_breakdown || []).map((c) => lineHtml(`${esc(c.label)}<small>${esc(c.detail || "")}</small>`, c.points == null ? "keine Daten" : `${fmtNum(c.points)} von ${fmtNum(c.weight)}`)).join("");
+  return rows ? `<section class="panel"><details class="fold"><summary><span>Deal-Score: ${it.score == null ? "–" : Math.round(it.score)} von 100 Punkten</span>${icon("chevron")}</summary>${rows}</details></section>` : "";
+}
+
+// Portale liefern Beschreibungen als einen Block mit Formatzeichen: Überschriften und Listen bekommen eigene Zeilen
+const descHtml = (text) => esc(text
+  .replace(/(^|\s+)#+\s+/g, "\n\n")
+  .replace(/\s*\*\*([^*]{2,60}:)\*\*\s*/g, "\n\n**$1**\n")
+  .replace(/\s*\\-\s*|\s+•\s+/g, "\n• ")
+  .replace(/\\([-*_#+.!()[\]])/g, "$1")
+  .trim()).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replaceAll("**", "");
+
+function drawerHtml(it) {
+  const imgs = [...new Set((it.extra?.images?.length ? it.extra.images : [it.image_url]).filter(realPhoto))];
+  const history = it.price_history || [], place = [it.street, placeLine(it)].filter(Boolean).join(", ");
+  const figures = [["Kaufpreis", fmtEur(it.price), it.price_note], ["Wohnfläche", it.living_area ? `${fmtNum(it.living_area)} m²` : "–"], ["Zimmer", fmtNum(it.rooms)], ["Preis je m²", it.price_per_sqm ? fmtEur(it.price_per_sqm) : "–"]];
   return `
   <div class="drawer-head">
-    <span class="src">${esc(sourceLabel(it.source))} · erfasst ${ago(it.first_seen)}</span>
-    <div class="actions">
-      <a class="btn btn-primary" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${ICON.ext}<span>Zum Inserat</span></a>
-      <button class="icon-btn" id="drawer-close" aria-label="Schließen">${ICON.x}</button>
-    </div>
+    <span>${esc(sourceLabel(it.source))}</span>
+    <div class="actions"><a class="btn btn-primary small" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Zum Inserat</a>
+      <button class="icon-btn fill" id="drawer-close" aria-label="Schließen">${icon("close")}</button></div>
   </div>
   <div class="drawer-body">
-    ${imgs.length ? `<div class="gallery">${imgs.map((src) => `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">`).join("")}</div>` : ""}
-    <div>
-      <h2>${esc(it.title)}</h2>
-      <div class="card-loc" style="margin-top:6px">${ICON.pin}<span>${esc(loc || "Ort unbekannt")}</span></div>
-      <div class="badges" style="margin-top:10px">${badgesHtml(it)}</div>
-    </div>
-    <div class="fact-grid">${facts.map(([k, v]) => `<div><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join("")}</div>
-    ${qcPanel(it)}
-    <div class="panel">
-      <h3><span>Deal-Score <span class="score-val ${scoreClass(it.score)}" style="height:28px;font-size:15px;min-width:40px;margin-left:6px">${it.score == null ? "–" : Math.round(it.score)}</span></span>
-        <small>Datenbasis ${Math.round((it.score_coverage || 0) * 100)} %</small></h3>
-      ${crits || '<p class="desc">Noch nicht bewertet.</p>'}
-      ${it.market_source ? `<p class="kpi-hint" style="margin:8px 0 0">Vergleichswert: ${esc(it.market_source)}</p>` : ""}
-    </div>
-    <div class="panel">
-      <h3>Status &amp; Notizen</h3>
-      <div class="status-row" id="status-row">
-        ${statuses.map((s) => `<button class="seg ${it.user_status === s ? "on" : ""}" data-status="${s}">${s[0].toUpperCase() + s.slice(1)}</button>`).join("")}
-      </div>
-      <textarea id="notes" placeholder="Notizen, z. B. Rückruf Makler, Besichtigungstermin, offene Fragen …" style="margin-top:10px">${esc(it.notes || "")}</textarea>
-    </div>
-    ${CLOUD ? "" : `<div class="panel" id="inquiry"><h3>Anfrage an den Anbieter</h3>
-      <p class="kpi-hint" style="margin:0 0 10px">Bittet um Jahresabrechnung, Hausgeld, Instandhaltung, Sonderumlagen, Protokolle, Mietvertrag und Besonderheiten.</p>
-      <button class="btn" id="inquiry-open">Anfrage ansehen</button></div>`}
-    <div class="panel" id="drawer-docs"><h3>Unterlagen</h3></div>
-    ${history.length ? `<div class="panel"><h3>Preisverlauf <small>${history.length} Einträge</small></h3>${sparkline(history)}
-      <div class="history">${history.slice().reverse().map((h) => `<div><span>${fmtDate(h.seen_at)}</span><b>${fmtEur(h.price)}</b></div>`).join("")}</div></div>` : ""}
-    ${(it.also_on || []).length ? `<div class="panel"><h3>Auch inseriert auf</h3>${it.also_on.map((a) => `<div><a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">${esc(sourceLabel(a.source))}</a> · ${fmtEur(a.price)}</div>`).join("")}</div>` : ""}
-    ${it.description ? `<div class="panel"><h3>Beschreibung <small>${it.detail_fetched_at ? "vollständig von der Detailseite" : "Auszug aus der Ergebnisliste"}</small></h3><div class="desc">${esc(it.description)}</div></div>` : ""}
+    ${imgs.length ? `<div class="gallery-box"><div class="gallery" id="gallery">${imgs.map((src) => `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">`).join("")}</div>
+      ${imgs.length > 1 ? `<button class="icon-btn turn prev" data-turn="-1" aria-label="Voriges Bild">${icon("chevron")}</button><button class="icon-btn turn next" data-turn="1" aria-label="Nächstes Bild">${icon("chevron")}</button>` : ""}</div>` : ""}
+    <div class="title-block"><h2>${esc(it.title)}</h2><p>${esc(place)}</p><div class="badges">${badgesHtml(it, true)}</div></div>
+    <div class="figures">${figures.map(([k, v, note]) => `<div><span>${k}</span><b>${v}</b>${note ? `<small>${esc(note)}</small>` : ""}</div>`).join("")}</div>
+    ${checkPanel(it)}
+    <section class="panel"><h3>Euer Stand</h3>
+      <div class="segments wide" id="status-row" role="group" aria-label="Status">${Object.entries(STATUS_NAMES).map(([k, l]) => `<button class="seg ${it.user_status === k ? "on" : ""}" data-status="${k}" aria-pressed="${it.user_status === k}">${l}</button>`).join("")}</div>
+      <textarea id="notes" aria-label="Notizen" placeholder="Notizen, zum Beispiel Rückruf, Besichtigungstermin oder offene Fragen">${esc(it.notes || "")}</textarea></section>
+    ${CLOUD ? "" : `<section class="panel" id="inquiry"><h3>Anfrage an den Anbieter</h3>
+      <p class="hint">Bittet um Jahresabrechnung, Hausgeld, Instandhaltung, Sonderumlagen, Protokolle, Mietvertrag und Besonderheiten.</p>
+      <button class="btn" id="inquiry-open">Anfrage ansehen</button></section>`}
+    <section class="panel" id="drawer-docs"><h3>Unterlagen</h3></section>
+    ${factsPanel(it)}
+    ${history.length > 1 ? `<section class="panel"><h3>Preisverlauf</h3>${sparkline(history)}${history.slice().reverse().map((h) => lineHtml(fmtDate(h.seen_at), fmtEur(h.price))).join("")}</section>` : ""}
+    ${(it.also_on || []).length ? `<section class="panel"><h3>Auch inseriert</h3>${it.also_on.map((a) => lineHtml(`<a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">${esc(sourceLabel(a.source))}</a>`, fmtEur(a.price))).join("")}</section>` : ""}
+    ${it.description ? `<section class="panel"><h3>Beschreibung</h3><div class="desc">${descHtml(it.description)}</div>${it.detail_fetched_at ? "" : '<p class="hint">Auszug aus der Ergebnisliste. Alles steht im Inserat.</p>'}</section>` : ""}
+    ${scorePanel(it)}
   </div>`;
 }
 
 function bindDrawer(it) {
+  const uid = it.uid;
   $("#drawer-close").onclick = closeDrawer;
-  drawerDocs(it.uid).catch(problem);
+  drawerDocs(uid).catch(problem);
+  $$("#drawer [data-turn]").forEach((b) => (b.onclick = () => { const g = $("#gallery"); g.scrollBy({ left: b.dataset.turn * g.clientWidth, behavior: "smooth" }); }));
+  $("#drawer .fold[data-fold]")?.addEventListener("toggle", (e) => remembered.set("immo_rechnung", e.target.open ? "1" : "0"));
   $$("#status-row .seg").forEach((b) => (b.onclick = async () => {
-    await setUserStatus(it.uid, b.dataset.status);
-    $$("#status-row .seg").forEach((x) => x.classList.toggle("on", x === b));
-    const card = $(`.card[data-uid="${CSS.escape(it.uid)}"]`);
-    if (card) {
-      if (b.dataset.status === "verworfen" && state.view !== "favoriten") card.remove();
-      else card.outerHTML = cardHtml(state.items.find((x) => x.uid === it.uid) || it);
-    }
+    await setUserStatus(uid, b.dataset.status);
+    $$("#status-row .seg").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", x === b); });
+    updateCard(uid);
   }));
   if ($("#inquiry-open")) $("#inquiry-open").onclick = () => openInquiry(it);
   let timer;
   $("#notes").oninput = (e) => {
     clearTimeout(timer);
     timer = setTimeout(async () => {
-      await api(`/api/listings/${encodeURIComponent(it.uid)}`, { method: "PATCH", body: JSON.stringify({ notes: e.target.value }) });
+      await api(`/api/listings/${encodeURIComponent(uid)}`, { method: "PATCH", body: JSON.stringify({ notes: e.target.value }) });
       toast("Notiz gespeichert");
     }, 700);
   };
@@ -408,20 +386,18 @@ function bindDrawer(it) {
 
 // ------------------------------------------------------------------ Anfrage an den Anbieter
 async function openInquiry(it) {
-  const box = $("#inquiry");
-  const path = `/api/listings/${encodeURIComponent(it.uid)}/inquiry`;
-  $("#inquiry-open").disabled = true;
-  $("#inquiry-open").textContent = "Suche Kontakt im Inserat …";
+  const box = $("#inquiry"), path = `/api/listings/${encodeURIComponent(it.uid)}/inquiry`, open = $("#inquiry-open");
+  open.disabled = true;
+  open.textContent = "Suche Kontakt im Inserat …";
   let q;
-  try { q = await api(path); } catch (e) { toast(e.message); $("#inquiry-open").disabled = false; $("#inquiry-open").textContent = "Anfrage ansehen"; return; }
+  try { q = await api(path); } catch (e) { toast(e.message); open.disabled = false; open.textContent = "Anfrage ansehen"; return; }
   if (!box.isConnected) return;
   const info = q.sent ? `Gesendet am ${fmtDate(q.sent.sent_at)} an ${esc(q.sent.email)}.`
     : q.email ? `Geht an <b>${esc(q.email)}</b>.`
     : "Der Anbieter nennt keine E-Mail-Adresse. Text kopieren und im Kontaktformular des Inserats einfügen.";
-  box.innerHTML = `<h3>Anfrage an den Anbieter</h3><p class="kpi-hint" style="margin:0 0 10px">${info}</p>
-    <p style="margin:0 0 8px"><b>${esc(q.subject)}</b></p>
-    <div class="desc" style="margin-bottom:12px">${esc(q.text)}</div>
-    <div class="actions" style="flex-wrap:wrap">
+  box.innerHTML = `<h3>Anfrage an den Anbieter</h3><p class="hint">${info}</p>
+    <div class="letter"><b>${esc(q.subject)}</b><div class="desc">${esc(q.text)}</div></div>
+    <div class="actions wrap">
       ${q.email && !q.sent ? '<button class="btn btn-primary" id="inquiry-send">An Anbieter senden</button>' : ""}
       <button class="btn" id="inquiry-copy">Text kopieren</button>
       <button class="btn" id="inquiry-test">Test an mich</button>
@@ -438,56 +414,34 @@ async function openInquiry(it) {
   };
 }
 
-// ------------------------------------------------------------------ sources
+// ------------------------------------------------------------------ Portale
 const STATUS_CLASS = { ok: "ok", blockiert: "err", fehler: "err", "nicht erlaubt": "err", teilweise: "warn", "nicht eingerichtet": "warn", running: "warn", abgebrochen: "idle" };
+const STATUS_TEXT = { ok: "Verbunden", running: "Läuft gerade", teilweise: "Teilweise" };
+const capital = (s) => s[0].toUpperCase() + s.slice(1);
 
 function renderSources() {
   const st = state.status;
   if (!st) return;
-  const cards = st.sources.map((s) => {
-    const last = s.last;
-    let badge = '<span class="status idle">Noch nicht gelaufen</span>';
-    if (s.access === "mail" && (!last || last.status === "nicht eingerichtet")) badge = '<span class="status warn">E-Mail-Kanal · einzurichten</span>';
-    else if (last) badge = `<span class="status ${STATUS_CLASS[last.status] || "idle"}">${esc(last.status === "ok" ? "Verbunden" : last.status === "running" ? "Läuft gerade" : last.status[0].toUpperCase() + last.status.slice(1))}</span>`;
-    return `<div class="source">
-      <div class="source-head"><span class="source-name">${esc(s.label)}</span>${badge}</div>
-      <p>${esc(s.description)}</p>
-      <div class="meta">Zugang: ${s.access === "mail" ? "E-Mail-Suchauftrag (IMAP)" : "Direkter Abruf der Ergebnislisten"}</div>
-      <div class="meta">${last ? `Letzter Abruf ${ago(last.started_at)} · ${last.pages} Seiten · ${last.found} gefunden · ${last.new} neu` : "–"} · ${s.listings} aktiv</div>
-      ${last?.error ? `<div class="err">${esc(last.error)}</div>` : ""}
-    </div>`;
-  });
-  const planned = st.planned.map((p) => `<div class="source">
-      <div class="source-head"><span class="source-name">${esc(p.label)}</span>
-      <span class="status ${p.access === "blocked" ? "err" : "idle"}">${p.access === "blocked" ? "Bot-Sperre" : "Geplant"}</span></div>
-      <p>${esc(p.description)}</p></div>`);
-  $("#source-grid").innerHTML = cards.concat(planned).join("");
+  const row = (label, text, meta, cls, status, error = "") => `<div class="row source"><span class="row-main"><span class="row-title">${esc(label)}</span><span class="row-sub wrap">${esc(text)}</span>
+      ${meta ? `<span class="row-sub wrap">${esc(meta)}</span>` : ""}${error ? `<span class="row-sub wrap bad">${esc(error)}</span>` : ""}</span><span class="status ${cls}">${esc(status)}</span></div>`;
+  setHtml($("#source-grid"), st.sources.map((s) => {
+    const last = s.last, setup = s.access === "mail" && (!last || last.status === "nicht eingerichtet");
+    const meta = [`${s.listings.toLocaleString("de-DE")} aktive Angebote`, s.access === "mail" ? "kommt per E-Mail" : "", last ? `letzter Abruf ${ago(last.started_at)}: ${last.found} gefunden, ${last.new} neu` : ""].filter(Boolean).join(" · ");
+    return row(s.label, s.description, meta, setup ? "idle" : STATUS_CLASS[last?.status] || "idle", setup ? "Noch nicht eingerichtet" : last ? STATUS_TEXT[last.status] || capital(last.status) : "Noch nicht gelaufen", last?.error);
+  }).concat(st.planned.map((p) => row(p.label, p.description, "", "idle", p.access === "blocked" ? "Gesperrt" : "Geplant"))).join(""));
 }
 
 async function loadRuns() {
-  const data = await api("/api/runs?limit=15");
+  const data = await api("/api/runs?limit=10");
   const rows = data.items.map((r) => {
-    const detail = r.sources.map((s) => `${sourceLabel(s.source)}: ${s.status}${s.found ? ` (${s.found})` : ""}`).join(" · ");
-    return `<tr>
-      <td>${fmtDate(r.started_at)}</td><td>${esc(r.trigger)}</td>
-      <td><span class="status ${STATUS_CLASS[r.status] || "idle"}">${esc(r.status)}</span></td>
+    const detail = r.sources.map((s) => `${sourceLabel(s.source)}${s.status === "ok" ? "" : ` (${s.status})`} ${s.found || 0}`).join(", ");
+    return `<tr><td>${fmtWhen(r.started_at)}</td><td><span class="status ${STATUS_CLASS[r.status] || "idle"}">${esc(r.status === "ok" ? "Fertig" : r.status === "running" ? "Läuft" : capital(r.status))}</span></td>
       <td class="num">${r.found}</td><td class="num">${r.new}</td><td class="num">${r.updated}</td><td class="num">${r.filtered}</td>
-      <td class="wrap">${esc(detail)}${r.message ? `<br><small>${esc(r.message)}</small>` : ""}</td></tr>`;
+      <td class="wrap">${esc(detail)}${r.message ? `<div class="clamp" title="${esc(r.message)}">${esc(r.message)}</div>` : ""}</td></tr>`;
   }).join("");
-  $("#runs-table").innerHTML = `<thead><tr><th>Start</th><th>Auslöser</th><th>Status</th><th class="num">Gefunden</th><th class="num">Neu</th><th class="num">Geändert</th><th class="num">Aussortiert</th><th>Details</th></tr></thead>
-    <tbody>${rows || '<tr><td colspan="8">Noch keine Läufe.</td></tr>'}</tbody>`;
+  $("#runs-table").innerHTML = `<thead><tr><th>Start</th><th>Status</th><th class="num">Gefunden</th><th class="num">Neu</th><th class="num">Geändert</th><th class="num">Aussortiert</th><th>Gefunden je Portal</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="7">Noch keine Suchläufe.</td></tr>'}</tbody>`;
 }
-
-// -------------------------------------------------------------------- rules
-const RULE_TYPES = {
-  below_reference: (r) => `Volle Punkte bei ${Math.round(r.full_at * 100)} % unter dem Vergleichswert, 0 Punkte auf Marktniveau.`,
-  linear: (r) => {
-    const f = (v) => (r.percent_points ? `${v > 0 ? "+" : ""}${fmtNum(v)} %` : r.percent ? `${Math.round(v * 100)} %` : pct(v));
-    return `0 Punkte bei ${f(r.zero_at)}, volle Punkte ab ${f(r.full_at)}.`;
-  },
-  boolean: () => "Volle Punkte, wenn zutreffend.",
-  keywords: (r) => `Signalwörter in Titel und Beschreibung, volle Punkte ab ${r.full_at} Signalpunkten.`,
-};
 
 // ----------------------------------------------------------- Rechnung einstellen
 const fmtField = (f, v) => {
@@ -501,10 +455,9 @@ async function renderTuner() {
   $("#tuner-grid").innerHTML = b.felder.map((f) => {
     const changed = Math.abs(b.werte[f.key] - b.reel[f.key]) > 1e-9;
     return `<label class="tune ${changed ? "changed" : ""}" data-key="${f.key}">
-      <span class="tune-label">${esc(f.label)}</span>
+      <span class="tune-text"><span class="tune-label">${esc(f.label)}</span><span class="tune-help">${esc(f.help)}</span></span>
       <span class="tune-input"><input type="number" inputmode="decimal" name="${f.key}" min="${f.min}" max="${f.max}" step="${f.step}"
         value="${fmtField(f, b.werte[f.key])}"><em>${esc(f.unit)}</em></span>
-      <span class="tune-help">${esc(f.help)}</span>
     </label>`;
   }).join("");
   tunerPreview();
@@ -515,11 +468,10 @@ async function renderTuner() {
 function renderPresets(b) {
   $("#preset-list").innerHTML = b.filter.map((p) => `
     <span class="preset ${b.aktiv === p.name ? "on" : ""}">
-      <button type="button" class="preset-apply" data-name="${esc(p.name)}" aria-pressed="${b.aktiv === p.name}">${esc(p.name)}</button>
-      ${p.fest ? "" : `<button type="button" class="preset-del" data-name="${esc(p.name)}" aria-label="Filter löschen" title="Filter löschen">×</button>`}
+      <button type="button" class="preset-apply" data-name="${esc(p.name)}" aria-pressed="${b.aktiv === p.name}">${b.aktiv === p.name ? icon("check") : ""}${esc(p.name)}</button>
+      ${p.fest ? "" : `<button type="button" class="preset-del" data-name="${esc(p.name)}" aria-label="Filter löschen" title="Filter löschen">${icon("close")}</button>`}
     </span>`).join("");
-  $("#tuner-state").textContent = b.aktiv ? `Aktiv: ${b.aktiv}` : "Eigene Werte (nicht gespeichert)";
-  $("#tuner-state").classList.toggle("on", !!b.aktiv);
+  $("#tuner-state").textContent = b.aktiv ? `Aktiv: ${b.aktiv}` : "Eigene Werte, nicht gespeichert";
 }
 
 function tunerValues() {
@@ -539,18 +491,14 @@ function tunerPreview() {
   const neg = price * (1 - w.verhandlung), zins = neg * w.zins / 12, tilg = neg * w.tilgung / 12;
   const rate = zins + tilg, res = area * w.ruecklage_eur_qm_monat;
   const need = (rate + res) / (1 - w.mietausfall);
-  $("#tuner-preview").innerHTML = `<b>Beispiel:</b> Wohnung für ${fmtEur(price)} mit ${area} m² →
-    ${fmtEur(neg)} nach Verhandlung → Zins ${fmtEur(zins)} + Tilgung ${fmtEur(tilg)} = Bankrate ${fmtEur(rate)} + Rücklage ${fmtEur(res)} =
-    <b>${fmtEur(rate + res)} pro Monat</b>. Mit Mietausfallwagnis müssen ${fmtEur(need)} Kaltmiete rein (≈ ${fmtNum(need / area)} € je m²).`;
+  $("#tuner-preview").innerHTML = `<b>Beispiel: Wohnung für ${fmtEur(price)} mit ${area} m²</b>
+    ${lineHtml("Preis nach Verhandlung", fmtEur(neg))}${lineHtml("Zins", `${fmtEur(zins)} / Mon.`)}${lineHtml("Tilgung", `${fmtEur(tilg)} / Mon.`)}${lineHtml("Rücklage", `${fmtEur(res)} / Mon.`)}
+    ${lineHtml("Kosten im Monat", fmtEur(rate + res), true)}${lineHtml("Nötige Kaltmiete mit Mietausfallwagnis", `${fmtEur(need)} (${fmtNum(need / area)} €/m²)`, true)}`;
 }
 
 let tunerTimer;
 function bindTuner() {
-  if (CLOUD) {            // online nur ansehen
-    $("#tuner").classList.add("readonly");
-    $("#tuner .tuner-head p").textContent = "Mit diesen Werten wird gerade gerechnet. Ändern lassen sie sich am Mac.";
-    return;
-  }
+  if (CLOUD) { $("#tuner").classList.add("readonly"); return; }        // online nur ansehen
   $("#tuner-grid").addEventListener("input", (e) => {
     const label = e.target.closest(".tune");
     const vals = tunerValues();
@@ -595,21 +543,24 @@ function bindTuner() {
 
 async function afterTuner(r, msg) {
   state.stats = r.stats;
-  renderKpis();
+  renderCounts();
   state.bewertung = r;
   const s = r.stats;
   toast(`${msg}: Rechnung geht bei ${s.top} auf, ${s.near} knapp dran`);
   await renderTuner();
 }
 
-async function renderRules(skipTuner = false) {
-  if (!skipTuner) renderTuner();
+async function renderRules() {
+  renderTuner();
   const cfg = await api("/api/config");
   state.config = cfg;
+  $("#rent-count").textContent = count((cfg.rents || []).length, "Stadt", "Städte");
+  $("#market-count").textContent = count(new Set(cfg.market.map((m) => m.city)).size, "Ort", "Orte");
+  $("#profile-count").textContent = `${cfg.profiles.filter((p) => p.active !== false).length} aktiv`;
   $("#market-table").innerHTML = `<thead><tr><th>Ort</th><th>Objektgruppe</th><th class="num">Ø €/m²</th><th class="num">Spanne</th><th class="num">Trend 1 J.</th><th>Quelle</th></tr></thead><tbody>${
     cfg.market.map((m) => `<tr><td>${esc(m.city)}</td><td>${esc(m.property_group === "wohnung" ? "Wohnungen" : "Häuser")}</td><td class="num">${fmtEur(m.price_sqm)}</td>
       <td class="num">${fmtEur(m.price_low)} – ${fmtEur(m.price_high)}</td><td class="num">${m.trend_1y == null ? "–" : `${m.trend_1y > 0 ? "+" : ""}${fmtNum(m.trend_1y)} %`}</td><td>${esc(m.source)}</td></tr>`).join("")
-    || '<tr><td colspan="6">Noch keine Marktdaten – kommen mit dem ersten Immowelt-Abruf.</td></tr>'}</tbody>`;
+    || '<tr><td colspan="6">Noch keine Marktdaten. Sie kommen mit dem ersten Abruf von Immowelt.</td></tr>'}</tbody>`;
   const num2 = (v) => v.toFixed(2).replace(".", ",");
   $("#rent-table").innerHTML = `<thead><tr><th>Stadt</th><th class="num">Baujahr 1965</th><th class="num">Baujahr 1985</th><th class="num">Baujahr 2018</th><th>Gültig ab</th><th>Quelle</th></tr></thead><tbody>${
     (cfg.rents || []).map((m) => `<tr><td>${esc(m.city)}</td><td class="num">${num2(m.alt)} €</td><td class="num">${num2(m.mittel)} €</td><td class="num">${num2(m.neu)} €</td>
@@ -620,37 +571,49 @@ async function renderRules(skipTuner = false) {
     const fl = [reg, f.price_min && `ab ${fmtEur(f.price_min)}`, f.price_max && `bis ${fmtEur(f.price_max)}`, f.living_area_min && `ab ${f.living_area_min} m²`,
       (f.property_types || []).map(typeLabel).join(", ")].filter(Boolean).join(" · ");
     const urls = Object.entries(p.sources || {}).flatMap(([k, list]) => (list || []).map((u) => `<li><b>${esc(sourceLabel(k))}:</b> ${esc(u)}</li>`)).join("");
-    return `<div class="profile"><div class="rule-head"><b>${esc(p.name || p.id)}</b><span>${p.active === false ? "pausiert" : "aktiv"}</span></div>
-      <p class="kpi-hint" style="margin:4px 0 0">${esc(fl)}${(f.exclude_keywords || []).length ? ` · ohne: ${esc(f.exclude_keywords.join(", "))}` : ""}</p><ul>${urls}</ul></div>`;
-  }).join("") + '<p class="kpi-hint">Suchprofile werden in <code>config/searches.yaml</code> gepflegt.</p>';
+    return `<div class="row source"><span class="row-main"><span class="row-title">${esc(p.name || p.id)}</span><span class="row-sub wrap">${esc(fl)}${(f.exclude_keywords || []).length ? ` · ohne: ${esc(f.exclude_keywords.join(", "))}` : ""}</span>
+      ${urls ? `<details class="fold"><summary>Suchadressen${icon("chevron")}</summary><ul>${urls}</ul></details>` : ""}</span><span class="status ${p.active === false ? "idle" : "ok"}">${p.active === false ? "Pausiert" : "Aktiv"}</span></div>`;
+  }).join("");
 }
 
-// ------------------------------------------------------------------- status
+// ------------------------------------------------------------------- Stand
+function statusLine() {
+  const st = state.status, lr = st.last_run, bad = st.sources.filter((s) => ["blockiert", "fehler", "nicht erlaubt"].includes(s.last?.status));
+  if (CLOUD) {
+    const mac = macState();
+    return mac.on ? ["ok", "Mac ist an"] : ["warn", `Mac ist aus, Stand ${ago(mac.last)}`];
+  }
+  if (st.running) return ["busy", "Suche läuft …"];
+  if (!lr) return ["idle", "Noch keine Suche"];
+  return bad.length ? ["warn", bad.length === 1 ? `${bad[0].label} war nicht erreichbar` : `${bad.length} Portale waren nicht erreichbar`] : ["ok", "Alles in Ordnung"];
+}
+
+const statusRows = () => {
+  const st = state.status, lr = st.last_run;
+  return [lr && ["Letzte Suche", fmtWhen(lr.finished_at || lr.started_at)], st.next_run && ["Nächste Suche", fmtWhen(st.next_run)]].filter(Boolean);
+};
+
 function renderStatus() {
   const st = state.status;
   if (!st) return;
-  const pill = $("#run-pill");
-  const btn = $("#btn-run");
-  btn.disabled = !CLOUD && st.running;
-  if (!CLOUD) btn.querySelector("span").textContent = st.running ? "Suche läuft …" : "Jetzt suchen";
-  const lr = st.last_run;
-  let dot = "", text = "Noch kein Suchlauf";
-  if (st.running) { dot = "busy"; text = "Portale werden abgefragt"; }
-  else if (lr) {
-    dot = lr.status === "ok" ? "" : lr.status === "teilweise" ? "warn" : "err";
-    text = `Letzter Lauf ${ago(lr.finished_at || lr.started_at)}`;
+  if (!CLOUD) {
+    $("#btn-run").disabled = st.running;
+    $("#btn-run span").textContent = st.running ? "Suche läuft …" : "Jetzt suchen";
   }
-  if (CLOUD) {
-    const mac = macState();
-    pill.innerHTML = `<span class="dot ${mac.on ? "" : "warn"}"></span><span>${mac.on ? "Mac ist an, alles aktuell" : `Mac ist aus, Stand ${ago(mac.last)}`}</span>`;
-  } else pill.innerHTML = `<span class="dot ${dot}"></span><span>${esc(text)}${st.next_run && !st.running ? ` · nächster ${ago(st.next_run)}` : ""}</span>`;
-  const blocked = st.sources.filter((s) => s.last && ["blockiert", "fehler"].includes(s.last.status)).length;
-  $("#sidebar-status").innerHTML = `
-    <div class="row"><span>Portale aktiv</span><b>${st.sources.filter((s) => s.last?.status === "ok").length} / ${st.sources.length}</b></div>
-    <div class="row"><span>Probleme</span><b>${blocked}</b></div>
-    <div class="row"><span>Nächster Lauf</span><b>${st.next_run ? fmtDate(st.next_run).split(", ")[1] || fmtDate(st.next_run) : "–"}</b></div>
-    ${CLOUD ? `<div class="row"><span>Angemeldet: ${esc(person())}</span><button class="link" id="logout">Abmelden</button></div>` : ""}`;
-  if (CLOUD) $("#logout").onclick = logout;
+  const [cls, text] = statusLine();
+  setHtml($("#sidebar-status"), `<button class="foot-status" data-go="quellen"><span class="status ${cls}">${esc(text)}</span></button>
+    ${statusRows().map(([k, v]) => `<div class="foot-line"><span>${k}</span><span>${v}</span></div>`).join("")}
+    ${CLOUD ? `<div class="foot-line"><span title="Angemeldet">${esc(person())}</span><button class="link" data-logout>Abmelden</button></div>` : ""}`);
+  if (state.view === "mehr") renderMore();
+}
+
+/** Nur auf schmalen Bildschirmen: alles, was in der Leiste unten keinen Platz hat. */
+function renderMore() {
+  const [cls, text] = statusLine();
+  setHtml($("#more-list"), $$(".nav-item:not([data-tab])").map((b) => `<button class="row" data-go="${b.dataset.view}"><span class="row-icon">${b.querySelector("svg").outerHTML}</span>
+    <span class="row-main row-title">${esc(b.querySelector("span").textContent)}</span><span class="row-side">${esc(b.querySelector(".nav-count")?.textContent || "")}</span><span class="chev">${icon("chevron")}</span></button>`).join(""));
+  setHtml($("#more-status"), `<div class="row"><span class="row-main status ${cls}">${esc(text)}</span></div>${statusRows().map(([k, v]) => `<div class="row"><span class="row-main">${k}</span><span class="row-side">${v}</span></div>`).join("")}
+    ${CLOUD ? `<div class="row"><span class="row-main">Angemeldet als ${esc(person())}</span><button class="link" data-logout>Abmelden</button></div>` : ""}`);
 }
 
 async function refreshStatus() {
@@ -659,9 +622,10 @@ async function refreshStatus() {
     renderStatus();
     if (state.view === "quellen") renderSources();
     if (state.wasRunning && !state.status.running) {
-      toast("Suchlauf abgeschlossen");
-      refreshStats();
-      if (VIEWS[state.view].section === "angebote") loadListings(true);
+      toast("Suche abgeschlossen");
+      await refreshStats();
+      if (state.view === "uebersicht") showStart().catch(problem);
+      if (VIEWS[state.view]?.section === "angebote") loadListings(true);
       if (state.view === "quellen") loadRuns();
     }
     state.wasRunning = state.status.running;
@@ -670,47 +634,48 @@ async function refreshStatus() {
 
 async function refreshStats() {
   state.stats = await api("/api/stats");
-  renderKpis();
+  renderCounts();
 }
 
-// --------------------------------------------------------------------- init
-function bindToolbar() {
-  const f = state.filters;
+// --------------------------------------------------------------------- Start
+function resetFilters() {
+  Object.assign(state.filters, NO_FILTERS);
+  for (const id of ["#f-q", "#f-type", "#f-source", "#f-pmax", "#f-amin"]) $(id).value = "";
+}
+
+function bindFilters() {
+  const f = state.filters, reload = () => loadListings(true);
   let t;
-  $("#f-q").addEventListener("input", (e) => { clearTimeout(t); t = setTimeout(() => { f.q = e.target.value.trim(); loadListings(true); }, 250); });
-  const bindSel = (id, key) => $(id).addEventListener("change", (e) => { f[key] = e.target.value; loadListings(true); });
-  bindSel("#f-type", "property_type");
-  bindSel("#f-source", "source");
-  bindSel("#f-sort", "sort");
-  const bindNum = (id, key) => $(id).addEventListener("input", (e) => { clearTimeout(t); t = setTimeout(() => { f[key] = e.target.value; loadListings(true); }, 400); });
-  bindNum("#f-pmax", "price_max");
-  bindNum("#f-amin", "area_min");
-  const bindChip = (id, key) => $(id).addEventListener("click", (e) => { f[key] = !f[key]; e.currentTarget.setAttribute("aria-pressed", f[key]); loadListings(true); });
-  bindChip("#f-top", "only_top");
-  bindChip("#f-new", "only_new");
+  const typing = (id, key, ms) => $(id).addEventListener("input", (e) => { clearTimeout(t); t = setTimeout(() => { f[key] = e.target.value.trim(); reload(); }, ms); });
+  const choice = (id, key) => $(id).addEventListener("change", (e) => { f[key] = e.target.value; reload(); });
+  typing("#f-q", "q", 250); typing("#f-pmax", "price_max", 400); typing("#f-amin", "area_min", 400);
+  choice("#f-type", "property_type"); choice("#f-source", "source"); choice("#f-sort", "sort");
+  $("#f-group").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-group]");
+    if (b) { f.group = b.dataset.group; renderGroups(); reload(); }
+  });
+  $("#f-toggle").addEventListener("click", (e) => { const open = $("#f-more").hidden; $("#f-more").hidden = !open; e.currentTarget.setAttribute("aria-expanded", open); });
+  $("#f-reset").addEventListener("click", () => { const { group, q } = f; resetFilters(); Object.assign(f, { group, q }); $("#f-q").value = q; reload(); });
   $("#btn-more").addEventListener("click", () => { state.offset += state.pageSize; loadListings(false); });
 }
 
 function bindList() {
   $("#list").addEventListener("click", async (e) => {
+    if (e.target.closest("[data-reset]")) { showGroup(""); return; }
     const card = e.target.closest(".card");
     if (!card) return;
-    const uid = card.dataset.uid;
+    const uid = card.dataset.uid, it = state.items.find((x) => x.uid === uid), before = it.user_status;
     const act = e.target.closest("[data-act]")?.dataset.act;
     if (act === "open") return;
     e.preventDefault();
-    if (act === "fav") {
-      const it = state.items.find((x) => x.uid === uid);
-      const next = it?.user_status === "favorit" ? "neu" : "favorit";
-      await setUserStatus(uid, next);
-      if (state.view === "favoriten" && next !== "favorit") card.remove();
-      else card.outerHTML = cardHtml(state.items.find((x) => x.uid === uid));
-    } else if (act === "hide") {
-      await setUserStatus(uid, "verworfen");
-      card.remove();
-    } else {
-      openDrawer(uid);
-    }
+    if (!act) { openDrawer(uid); return; }
+    const next = act === "hide" ? "verworfen" : before === "favorit" ? "neu" : "favorit";
+    await setUserStatus(uid, next, true);
+    updateCard(uid);
+    const undo = { label: "Rückgängig", run: async () => { await setUserStatus(uid, before, true); loadListings(true); } };
+    if (next === "verworfen") toast("Angebot verworfen", 6000, undo);
+    else if (next === "neu" && state.view === "favoriten") toast("Von der Merkliste genommen", 6000, undo);
+    else toast(next === "favorit" ? "Steht jetzt auf der Merkliste" : "Von der Merkliste genommen");
   });
   $("#list").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && e.target.classList.contains("card")) openDrawer(e.target.dataset.uid);
@@ -719,20 +684,30 @@ function bindList() {
 
 async function init() {
   state.config = await api("/api/config");
+  const types = new Set(state.config.profiles.flatMap((p) => p.filters?.property_types || []));
+  $("#f-type-label").hidden = types.size === 1;        // wird nur eine Art gesucht, gibt es nichts auszuwählen
   $("#f-type").insertAdjacentHTML("beforeend", Object.entries(state.config.property_types).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join(""));
   $("#f-source").insertAdjacentHTML("beforeend", Object.entries(state.config.sources).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join(""));
-  bindToolbar();
+  bindFilters();
   bindList();
   bindTuner();
   initPost({ openDrawer, closeDrawer, refreshStats, setView });
+  initStart({ openDrawer, showGroup, reload: () => { refreshStats(); showStart().catch(problem); } });
   if (CLOUD) $('.nav-item[data-view="online"]').remove();
   else { online = await import("./online.js"); online.initOnline(); }
   $$(".nav-item").forEach((b) => b.addEventListener("click", () => setView(b.dataset.view)));
+  document.addEventListener("click", (e) => {
+    const go = e.target.closest("[data-go]")?.dataset.go;
+    if (go) setView(go);
+    if (e.target.closest("[data-logout]")) logout();
+  });
   $("#drawer-backdrop").addEventListener("click", closeDrawer);
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !closeViewer()) closeDrawer(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !closeViewer() && $("#drawer").classList.contains("open")) closeDrawer(); });
   if (CLOUD) {
     // Gesucht wird am Mac, jeden Morgen; der Knopf holt nur den neuesten Stand
     $("#btn-run span").textContent = "Neu laden";
+    $("#btn-run").classList.remove("btn-primary");
+    $("#btn-run").dataset.for = "uebersicht angebote favoriten anfragen unterlagen quellen";
     $("#btn-run").addEventListener("click", async (e) => {
       const btn = e.currentTarget;
       btn.disabled = true;
@@ -741,13 +716,13 @@ async function init() {
     });
   } else $("#btn-run").addEventListener("click", async () => {
     const r = await api("/api/runs", { method: "POST" });
-    toast(r.started ? "Suchlauf gestartet – das dauert ein paar Minuten" : r.message);
+    toast(r.started ? "Suche gestartet, das dauert ein paar Minuten" : r.message);
     state.wasRunning = true;
     refreshStatus();
   });
   await Promise.all([refreshStatus(), refreshStats()]);
   const initial = location.hash.slice(1);
-  setView(VIEWS[initial] && !(CLOUD && initial === "online") ? initial : "angebote");
+  setView(VIEWS[initial] && !(CLOUD && initial === "online") ? initial : "uebersicht");
   if (!CLOUD) { setInterval(refreshStatus, 8000); setInterval(watchLocal, 60e3); return; }
   // Online: jede Minute nachsehen, ob es etwas Neues gibt (unveränderte Dateien werden nicht erneut geladen)
   const look = async () => {
@@ -761,21 +736,22 @@ async function init() {
 // Neuen Stand anzeigen, ohne jemanden beim Schreiben, Lesen oder Blättern zu stören
 async function showLatest() {
   await Promise.all([refreshStatus(), refreshStats()]);
+  if (state.view === "uebersicht") await showStart();
   if (state.view === "anfragen" && !isWriting()) await loadInquiries();
   if (state.view === "unterlagen") await loadDocuments();
 }
 
 // Am Mac: neue Antworten und Änderungen aus dem Online-Dashboard erscheinen von selbst
 async function watchLocal() {
-  if (document.hidden || !["anfragen", "unterlagen"].includes(state.view)) return;
-  try { await refreshStats(); if (state.view === "unterlagen") await loadDocuments(); else if (!isWriting()) await loadInquiries(); } catch (_) { /* nächster Versuch folgt */ }
+  if (document.hidden || !["uebersicht", "anfragen", "unterlagen"].includes(state.view)) return;
+  try { await showLatest(); } catch (_) { /* nächster Versuch folgt */ }
 }
 
 // Fehlgeschlagene Klicks melden; Bilder, die es beim Portal nicht mehr gibt, einfach weglassen
 window.addEventListener("unhandledrejection", (e) => problem(e.reason));
-document.addEventListener("error", (e) => { if (e.target.tagName === "IMG" && e.target.closest(".thumb, .gallery")) e.target.remove(); }, true);
+document.addEventListener("error", (e) => { if (e.target.tagName === "IMG" && e.target.closest(".photo, .gallery")) e.target.remove(); }, true);
 
 init().catch((e) => {
   if (e instanceof NeedLogin) showLogin(e.message);
-  else $("#list").innerHTML = `<div class="empty"><h3>Konnte nicht laden</h3>${esc(e.message)}</div>`;
+  else $("#start-todo").innerHTML = `<div class="empty"><h3>Konnte nicht laden</h3>${esc(e.message)}</div>`;
 });

@@ -11,50 +11,52 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="ImmoRadar">
-  <meta name="theme-color" content="#f6f7f6" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0f1412" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
   <link rel="manifest" href="static/manifest.webmanifest">
   <link rel="apple-touch-icon" href="static/icon-180.png">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230e7a6b'/%3E%3Cpath d='M8 17l8-7 8 7v7a1 1 0 0 1-1 1h-4v-5h-6v5H9a1 1 0 0 1-1-1z' fill='white'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="static/styles.css?v=2e2dd57903">
+  <link rel="stylesheet" href="static/styles.css?v=9a8702144e">
 </head>
 <body>
   <div class="shell">
     <aside class="sidebar">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24"><path d="M4 12.5 12 5l8 7.5V20a1 1 0 0 1-1 1h-4.5v-5.5h-5V21H5a1 1 0 0 1-1-1z"/></svg>
-        </span>
-        <div>
-          <div class="brand-name">ImmoRadar</div>
-          <div class="brand-sub">Kaufobjekte · Deal-Finder</div>
-        </div>
-      </div>
+      <div class="brand"><img src="static/icon-180.png" alt="" width="30" height="30"><span>ImmoRadar</span></div>
+      <!-- data-tab: steht auf schmalen Bildschirmen in der Leiste unten, alles andere unter „Mehr“ -->
       <nav class="nav" aria-label="Hauptnavigation">
-        <button class="nav-item active" data-view="angebote">
-          <svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5M5 9v11h14V9"/></svg><span>Angebote</span>
+        <button class="nav-item active" data-view="uebersicht" data-tab>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.8"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.8"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.8"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.8"/></svg><span>Übersicht</span>
+        </button>
+        <div class="nav-title">Immobilien</div>
+        <button class="nav-item" data-view="angebote" data-tab>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 10.8 12 4l8.5 6.8M5.5 9.5V19a1 1 0 0 0 1 1H10v-5.5h4V20h3.5a1 1 0 0 0 1-1V9.5"/></svg><span>Angebote</span>
           <span class="nav-count" id="nav-count-active"></span>
         </button>
         <button class="nav-item" data-view="favoriten">
-          <svg viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/></svg><span>Merkliste</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.4 2.7 5.5 6 .9-4.4 4.2 1.1 6-5.4-2.9L6.6 20l1.1-6L3.3 9.8l6-.9z"/></svg><span>Merkliste</span>
           <span class="nav-count" id="nav-count-fav"></span>
         </button>
-        <button class="nav-item" data-view="anfragen">
-          <svg viewBox="0 0 24 24"><path d="M3 6h18v12H3zM3 7l9 6 9-6"/></svg><span>Anfragen</span>
-          <span class="nav-count" id="nav-count-replies"></span>
+        <div class="nav-title">Anbieter</div>
+        <button class="nav-item" data-view="anfragen" data-tab>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="m3.8 7.5 7.1 5.3a1.9 1.9 0 0 0 2.2 0l7.1-5.3"/></svg><span>Anfragen</span>
+          <span class="nav-count new" id="nav-count-replies"></span>
         </button>
-        <button class="nav-item" data-view="unterlagen">
-          <svg viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z"/></svg><span>Unterlagen</span>
+        <button class="nav-item" data-view="unterlagen" data-tab>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5A2 2 0 0 1 5 5.5h4l2 2h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>Unterlagen</span>
           <span class="nav-count" id="nav-count-docs"></span>
         </button>
-        <button class="nav-item" data-view="quellen">
-          <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>Quellen &amp; Läufe</span>
-        </button>
+        <div class="nav-title">Einstellungen</div>
         <button class="nav-item" data-view="bewertung">
-          <svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Bewertung</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h7M15.5 7H20M4 17h4.5M13 17h7"/><circle cx="13.2" cy="7" r="2.2"/><circle cx="10.8" cy="17" r="2.2"/></svg><span>Bewertung</span>
+        </button>
+        <button class="nav-item" data-view="quellen">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.3-4.3"/></svg><span>Portale</span>
         </button>
         <button class="nav-item" data-view="online">
-          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg><span>Online-Zugang</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c3 3 3 14 0 17M12 3.5c-3 3-3 14 0 17"/></svg><span>Online-Zugang</span>
+        </button>
+        <button class="nav-item nav-more" data-view="mehr" data-tab>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8 12h.01M12 12h.01M16 12h.01" stroke-width="2.4"/></svg><span>Mehr</span>
         </button>
       </nav>
       <div class="sidebar-foot" id="sidebar-status"></div>
@@ -62,53 +64,70 @@
 
     <main class="main">
       <header class="topbar">
-        <div>
-          <h1 id="page-title">Angebote</h1>
-          <p class="subtitle" id="page-sub">Alle aktiven Kaufangebote aus euren Suchprofilen, nach Deal-Score sortiert.</p>
+        <div class="topbar-text">
+          <button class="back" data-go="mehr" id="page-back" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>Mehr</button>
+          <div class="eyebrow" id="page-eyebrow"></div>
+          <h1 id="page-title">Übersicht</h1>
+          <p class="subtitle" id="page-sub"></p>
         </div>
         <div class="topbar-actions">
-          <span class="run-pill" id="run-pill"></span>
-          <button class="btn btn-primary" id="btn-run">
-            <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>
+          <button class="btn" id="inq-check" data-for="anfragen">Antworten prüfen</button>
+          <button class="btn" id="doc-folder" data-for="unterlagen">Im Finder öffnen</button>
+          <button class="btn btn-primary" id="btn-run" data-for="uebersicht angebote quellen">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 11.5a7.5 7.5 0 1 0-2.2 5.3M19.5 5.5v6h-6"/></svg>
             <span>Jetzt suchen</span>
           </button>
         </div>
       </header>
 
-      <section id="view-angebote" class="view">
-        <div class="kpis" id="kpis"></div>
-        <div class="toolbar" role="search">
-          <label class="search">
-            <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-            <input id="f-q" type="search" placeholder="Ort, PLZ, Stichwort …" autocomplete="off">
-          </label>
-          <select id="f-type" aria-label="Objektart"><option value="">Alle Objektarten</option></select>
-          <select id="f-source" aria-label="Portal"><option value="">Alle Portale</option></select>
-          <input id="f-pmax" type="number" inputmode="numeric" placeholder="Preis bis €" aria-label="Preis bis">
-          <input id="f-amin" type="number" inputmode="numeric" placeholder="ab m²" aria-label="Fläche ab">
-          <select id="f-sort" aria-label="Sortierung">
-            <option value="score">Sortierung: Deal-Score</option>
-            <option value="neu">Neueste zuerst</option>
-            <option value="qm_preis">Günstigster €/m²</option>
-            <option value="preis_auf">Preis aufsteigend</option>
-            <option value="preis_ab">Preis absteigend</option>
-            <option value="deckung">Deckung (Reel-Rechnung)</option>
-            <option value="rendite">Rendite</option>
-          </select>
-          <div class="chips">
-            <button class="chip" id="f-top" aria-pressed="false">Rechnung geht auf</button>
-            <button class="chip" id="f-new" aria-pressed="false">Neu (24 h)</button>
+      <section id="view-uebersicht" class="view">
+        <div class="tiles" id="start-tiles"></div>
+        <div id="start-todo"></div>
+        <div id="start-offers"></div>
+        <div class="two">
+          <div id="start-inq"></div>
+          <div id="start-docs"></div>
+        </div>
+      </section>
+
+      <section id="view-angebote" class="view" hidden>
+        <div class="filters" id="filters">
+          <div class="segments" id="f-group" role="group" aria-label="Auswahl"></div>
+          <div class="filter-row" role="search">
+            <label class="search">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.3-4.3"/></svg>
+              <input id="f-q" type="search" placeholder="Ort, PLZ oder Stichwort" aria-label="Suchen" autocomplete="off">
+            </label>
+            <button class="btn" id="f-toggle" aria-expanded="false" aria-controls="f-more"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M7 12h10M10 17h4"/></svg><span>Filter</span><b id="f-count" hidden></b></button>
+          </div>
+          <div class="filter-more" id="f-more" hidden>
+            <label id="f-type-label"><span>Objektart</span><select id="f-type"><option value="">Alle</option></select></label>
+            <label><span>Portal</span><select id="f-source"><option value="">Alle</option></select></label>
+            <label><span>Kaufpreis bis</span><input id="f-pmax" type="number" inputmode="numeric" min="0" step="10000" placeholder="beliebig"></label>
+            <label><span>Wohnfläche ab</span><input id="f-amin" type="number" inputmode="numeric" min="0" step="5" placeholder="beliebig"></label>
+            <button class="link" id="f-reset">Zurücksetzen</button>
           </div>
         </div>
-        <div class="result-meta" id="result-meta"></div>
+        <div class="list-head">
+          <span id="result-meta"></span>
+          <select id="f-sort" class="plain" aria-label="Sortierung">
+            <option value="beste">Beste zuerst</option>
+            <option value="neu">Neueste zuerst</option>
+            <option value="qm_preis">Günstigster €/m²</option>
+            <option value="preis_auf">Niedrigster Preis</option>
+            <option value="preis_ab">Höchster Preis</option>
+            <option value="rendite">Höchste Rendite</option>
+            <option value="score">Meiste Punkte</option>
+          </select>
+        </div>
         <div class="list" id="list"></div>
-        <div class="list-foot"><button class="btn btn-ghost" id="btn-more" hidden>Mehr laden</button></div>
+        <div class="list-foot"><button class="btn" id="btn-more" hidden>Mehr anzeigen</button></div>
       </section>
 
       <section id="view-anfragen" class="view" hidden>
         <div class="inq-bar">
-          <div class="status-row" id="inq-filter"></div>
-          <button class="btn" id="inq-check">Antworten prüfen</button>
+          <div class="segments" id="inq-filter" role="group" aria-label="Auswahl"></div>
+          <span class="inq-auto" id="inq-auto"></span>
         </div>
         <div id="inq-errors"></div>
         <div class="post" id="post">
@@ -118,54 +137,60 @@
       </section>
 
       <section id="view-unterlagen" class="view" hidden>
-        <div class="toolbar doc-bar" role="search">
+        <div class="filter-row" id="doc-bar" role="search">
           <label class="search">
-            <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-            <input id="doc-q" type="search" placeholder="Objekt, Ort, Dateiname, Jahr …" autocomplete="off">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.3-4.3"/></svg>
+            <input id="doc-q" type="search" placeholder="Objekt, Ort, Dateiname oder Jahr" aria-label="Unterlagen suchen" autocomplete="off">
           </label>
           <select id="doc-kind" aria-label="Art der Unterlage"><option value="">Alle Arten</option></select>
-          <button class="btn" id="doc-folder">Ordner im Finder öffnen</button>
         </div>
-        <div class="inq-list" id="doc-list"></div>
-      </section>
-
-      <section id="view-online" class="view" hidden><div class="online" id="online-box"></div></section>
-
-      <section id="view-quellen" class="view" hidden>
-        <div class="source-grid" id="source-grid"></div>
-        <h2 class="section-title">Letzte Suchläufe</h2>
-        <div class="table-wrap"><table class="table" id="runs-table"></table></div>
+        <div class="doc-list" id="doc-list"></div>
       </section>
 
       <section id="view-bewertung" class="view" hidden>
         <form class="tuner" id="tuner" autocomplete="off">
           <div class="tuner-head">
-            <div>
-              <h2>Filter für die Bewertung</h2>
-              <p>Stell die Werte ein, nach denen gerechnet wird. Jede Änderung bewertet sofort alle Angebote neu.</p>
-            </div>
+            <h2>Filter für die Bewertung</h2>
             <span class="tuner-state" id="tuner-state"></span>
           </div>
           <div class="presets">
-            <span class="presets-label">Gespeicherte Filter</span>
             <div class="preset-list" id="preset-list"></div>
             <div class="preset-save">
-              <input id="preset-name" type="text" placeholder="Name, z. B. „Mit 15 % Verhandlung“" maxlength="40">
-              <button type="button" class="btn btn-primary" id="preset-save">Als Filter speichern</button>
+              <input id="preset-name" type="text" placeholder="Name, z. B. „Mit 15 % Verhandlung“" aria-label="Name für den Filter" maxlength="40">
+              <button type="button" class="btn" id="preset-save">Als Filter speichern</button>
             </div>
           </div>
           <div class="tuner-grid" id="tuner-grid"></div>
           <div class="tuner-preview" id="tuner-preview"></div>
           <p class="tuner-foot"><a id="report-link" href="api/report/preview?art=morgen" target="_blank" rel="noopener">Morgenmail mit diesen Werten ansehen</a></p>
         </form>
-        <h2 class="section-title">Amtliche Mietspiegel (€/m² kalt, Wohnung mit 70 m²)</h2>
-        <div class="table-wrap"><table class="table" id="rent-table"></table></div>
-        <p class="kpi-hint">Werte für normale Ausstattung und Lage. Orte ohne eigenen Mietspiegel (z. B. Fürstenfeldbruck, Landsberg, Donauwörth) werden nach dem einer vergleichbaren Stadt geschätzt und bei niedrigerer amtlicher Mietenstufe gekürzt.</p>
-        <h2 class="section-title">Vergleichswerte Kaufpreise (€/m²)</h2>
-        <div class="table-wrap"><table class="table" id="market-table"></table></div>
-        <h2 class="section-title">Suchprofile</h2>
-        <div id="profiles"></div>
+        <h2 class="section-title">Grundlagen</h2>
+        <div class="doc-list folds">
+          <details class="object">
+            <summary><span class="row-main"><span class="object-title">Amtliche Mietspiegel</span><span class="row-sub wrap">Damit wird gerechnet, wenn im Inserat keine Miete steht.</span></span><span class="row-side" id="rent-count"></span><span class="chev"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></span></summary>
+            <div class="table-wrap"><table class="table" id="rent-table"></table></div>
+            <p class="hint">Kaltmiete in €/m² für eine Wohnung mit 70 m², normaler Ausstattung und Lage. Orte ohne eigenen Mietspiegel (z. B. Fürstenfeldbruck, Landsberg, Donauwörth) werden nach dem einer vergleichbaren Stadt geschätzt und bei niedrigerer amtlicher Mietenstufe gekürzt.</p>
+          </details>
+          <details class="object">
+            <summary><span class="row-main"><span class="object-title">Vergleichswerte Kaufpreise</span><span class="row-sub wrap">Was Wohnungen und Häuser je m² im Schnitt kosten.</span></span><span class="row-side" id="market-count"></span><span class="chev"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></span></summary>
+            <div class="table-wrap"><table class="table" id="market-table"></table></div>
+          </details>
+          <details class="object">
+            <summary><span class="row-main"><span class="object-title">Suchprofile</span><span class="row-sub wrap">Wonach auf den Portalen gesucht wird.</span></span><span class="row-side" id="profile-count"></span><span class="chev"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></span></summary>
+            <div id="profiles"></div>
+          </details>
+        </div>
       </section>
+
+      <section id="view-quellen" class="view" hidden>
+        <div class="group" id="source-grid"></div>
+        <h2 class="section-title">Letzte Suchläufe</h2>
+        <div class="table-wrap"><table class="table" id="runs-table"></table></div>
+      </section>
+
+      <section id="view-online" class="view" hidden><div class="online" id="online-box"></div></section>
+
+      <section id="view-mehr" class="view" hidden><div class="group" id="more-list"></div><div class="group" id="more-status"></div></section>
     </main>
   </div>
 
@@ -179,6 +204,6 @@
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="static/app.js?v=2e2dd57903"></script>
+  <script type="module" src="static/app.js?v=9a8702144e"></script>
 </body>
 </html>

@@ -3,7 +3,7 @@
 //   online   verschlüsselte Dateien aus dem privaten Daten-Repo auf GitHub. Entschlüsselt wird erst hier im Browser.
 // Änderungen im Online-Dashboard werden als verschlüsselte Dateien unter aktionen/ abgelegt; der Mac führt sie aus
 // (jede Minute, solange er an ist). Bis dahin zeigt das Dashboard sie schon als „ausstehend“ an.
-import { esc, randomId } from "./util.js?v=2e2dd57903";
+import { esc, randomId } from "./util.js?v=9a8702144e";
 
 export const CLOUD = document.documentElement.hasAttribute("data-online");
 export const MAX_FILE = 60 * 1024 * 1024;
@@ -254,34 +254,30 @@ export async function fileUrl(doc, download = false) {
 // ------------------------------------------------------ /api/listings im Browser
 const cmpDesc = (a, b) => String(b || "").localeCompare(String(a || ""));
 const SORTS = {
+  beste: (a, b) => Number(b.is_top) - Number(a.is_top) || (b.check_ratio ?? -1) - (a.check_ratio ?? -1) || cmpDesc(a.first_seen, b.first_seen),
   score: (a, b) => (b.score ?? -1) - (a.score ?? -1) || cmpDesc(a.first_seen, b.first_seen),
   neu: (a, b) => cmpDesc(a.first_seen, b.first_seen),
   preis_auf: (a, b) => (a.price ?? 1e12) - (b.price ?? 1e12),
   preis_ab: (a, b) => (b.price ?? 0) - (a.price ?? 0),
   qm_preis: (a, b) => (a.price_per_sqm ?? 1e12) - (b.price_per_sqm ?? 1e12),
   rendite: (a, b) => (b.gross_yield ?? -1) - (a.gross_yield ?? -1),
-  deckung: (a, b) => (b.check_ratio ?? -1) - (a.check_ratio ?? -1) || cmpDesc(a.first_seen, b.first_seen),
 };
 const alsoOn = (it) => (it.dupe_key ? view.angebote.filter((x) => x.dupe_key === it.dupe_key && x.uid !== it.uid).map((x) => ({ source: x.source, url: x.url, price: x.price })) : []);
+
+const GROUPS = {        // Auswahl über der Liste, dieselben Bedingungen wie _groups() in api.py
+  top: (it) => it.is_top,
+  near: (it) => it.check_pass === false && it.check_ratio >= offers().stats.near_from,
+  new: (it) => it.first_seen >= new Date(Date.now() - 86400e3).toISOString(),
+  dropped: (it) => it.price_dropped,
+};
 
 function listListings(p) {
   const q = (p.get("q") || "").toLowerCase();
   const num = (k) => (p.get(k) ? Number(p.get(k)) : null);
   const priceMax = num("price_max"), areaMin = num("area_min");
   const userStatus = p.get("user_status"), source = p.get("source"), ptype = p.get("property_type");
-  const dayAgo = new Date(Date.now() - 86400e3).toISOString();
-  let rows = view.angebote.filter((it) => {
-    if (it.status !== "active") return false;
-    if (userStatus ? it.user_status !== userStatus : it.user_status === "verworfen") return false;
-    if (q && ![it.title, it.description, it.city, it.district, it.zip, it.municipality].some((v) => (v || "").toLowerCase().includes(q))) return false;
-    if (source && it.source !== source) return false;
-    if (ptype && it.property_type !== ptype) return false;
-    if (priceMax != null && !(it.price != null && it.price <= priceMax)) return false;
-    if (areaMin != null && !(it.living_area != null && it.living_area >= areaMin)) return false;
-    if (p.get("only_top") === "true" && !it.is_top) return false;
-    if (p.get("only_new") === "true" && !(it.first_seen >= dayAgo)) return false;
-    return true;
-  });
+  let rows = view.angebote.filter((it) => (it.status === "active" || p.get("include_inactive") === "true")
+    && (userStatus ? it.user_status === userStatus : it.user_status !== "verworfen"));
   if (!source && !userStatus) {
     // Dubletten nur einmal zeigen: das bestbewertete Inserat je Objekt
     const best = {};
@@ -294,7 +290,16 @@ function listListings(p) {
     }
     rows = rows.filter((it) => !it.dupe_key || best[it.dupe_key] === it);
   }
-  rows.sort(SORTS[p.get("sort")] || SORTS.score);
+  const groups = Object.keys(GROUPS).filter((g) => p.get(`only_${g}`) === "true");
+  rows = rows.filter((it) => {
+    if (q && ![it.title, it.description, it.city, it.district, it.zip, it.municipality].some((v) => (v || "").toLowerCase().includes(q))) return false;
+    if (source && it.source !== source) return false;
+    if (ptype && it.property_type !== ptype) return false;
+    if (priceMax != null && !(it.price != null && it.price <= priceMax)) return false;
+    if (areaMin != null && !(it.living_area != null && it.living_area >= areaMin)) return false;
+    return groups.every((g) => GROUPS[g](it));
+  });
+  rows.sort(SORTS[p.get("sort")] || SORTS.beste);
   const offset = Number(p.get("offset") || 0), limit = Number(p.get("limit") || 60);
   return { total: rows.length, items: rows.slice(offset, offset + limit).map((it) => ({ ...it, also_on: alsoOn(it) })) };
 }
@@ -302,12 +307,11 @@ function listListings(p) {
 const unseenOf = (q) => q.messages.filter((m) => m.kind !== "eigene" && !m.seen_by.includes(session.name)).length;
 
 function stats() {
-  const dayAgo = new Date(Date.now() - 86400e3).toISOString();
-  const live = view.angebote.filter((x) => x.status === "active" && x.user_status !== "verworfen");
+  const n = (group) => listListings(new URLSearchParams({ limit: 0, [`only_${group}`]: "true" })).total;      // genau so viele, wie die Liste zeigt
   return {
     ...offers().stats,
+    active: n("all"), top: n("top"), near: n("near"), new_24h: n("new"), price_drops: n("dropped"),
     favorites: view.angebote.filter((x) => x.user_status === "favorit").length,
-    new_24h: new Set(live.filter((x) => x.first_seen >= dayAgo).map((x) => x.dupe_key || x.uid)).size,
     unseen_replies: view.anfragen.reduce((n, q) => n + unseenOf(q), 0),
     documents: view.unterlagen.reduce((n, u) => n + u.documents.filter((d) => d.kind !== "aussortiert").length, 0),
   };
@@ -367,12 +371,13 @@ export function showLogin(message) {
   el.className = "setup";
   el.innerHTML = `
     <form class="setup-card">
+      <img src="static/icon-180.png" alt="" width="72" height="72">
       <h2>ImmoRadar</h2>
-      <p>Bitte mit deinem Passwort anmelden.</p>
-      <p class="setup-err" ${message ? "" : "hidden"}>${esc(message || "")}</p>
+      <p>Melde dich mit deinem Passwort an.</p>
       <input type="text" name="username" autocomplete="username" value="ImmoRadar" hidden>
-      <label>Passwort<input name="pw" type="password" autocomplete="current-password" required></label>
-      <label class="check"><input type="checkbox" name="stay" checked><span>Auf diesem Gerät angemeldet bleiben</span></label>
+      <input name="pw" type="password" autocomplete="current-password" placeholder="Passwort" aria-label="Passwort" required>
+      <p class="setup-err" role="alert" ${message ? "" : "hidden"}>${esc(message || "")}</p>
+      <label class="stay"><input type="checkbox" name="stay" checked><span>Auf diesem Gerät angemeldet bleiben</span></label>
       <button class="btn btn-primary" type="submit">Anmelden</button>
     </form>`;
   document.body.appendChild(el);
