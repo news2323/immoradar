@@ -1,0 +1,348 @@
+// Gespräche mit Claude: eine Spalte rechts neben der Seite, auf schmalen Bildschirmen darüber. Gefragt und gerechnet wird
+// am Mac (chat.py). Online gehen Fragen als Änderung dorthin, die Antworten holt cloud.js verschlüsselt ab.
+import { $, esc, ago, icon, setHtml, toast, randomId } from "./util.js?v=0118aa3793";
+import { CLOUD, api, macState, person } from "./cloud.js?v=0118aa3793";
+
+const TAB = randomId();             // Claude öffnet Seiten nur in dem Tab, in dem gefragt wurde
+const store = { get: (k) => { try { return sessionStorage.getItem(k); } catch (_) { return null; } }, set: (k, v) => { try { sessionStorage.setItem(k, v); } catch (_) { /* egal */ } } };
+let app = {};                       // Funktionen aus app.js
+// id: das offene Gespräch, null = ein neues. sent: gerade abgeschickt, steht noch nicht im Stand vom Mac
+const talk = { open: false, id: null, view: null, list: [], ready: null, listing: false, about: true, sent: null, known: new Set(), timer: null, error: "" };
+
+const docked = () => matchMedia("(min-width: 1100px)").matches;
+const working = () => !!talk.sent || talk.view?.stand === "arbeitet";
+const me = () => (CLOUD ? person() : talk.me);
+
+// ------------------------------------------------------------------ Text von Claude: ein kleiner Teil von Markdown
+function inline(text) {
+  return text.replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/(^|[\s(„])\*([^*\s][^*]*)\*(?=$|[\s).,;:!?“])/g, "$1<i>$2</i>")
+    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, to) => {
+      const uid = /^angebot:([\w:.-]+)$/.exec(to)?.[1];
+      if (uid) return `<button type="button" class="link" data-offer="${uid}">${label}</button>`;
+      const host = /^https:\/\/([\w.-]+)(?=[/?#]|$)/.exec(to)?.[1];
+      return host ? `<a href="${to}" target="_blank" rel="noopener noreferrer">${label}</a>${label.includes(host) ? "" : ` (${host.replace(/^www\./, "")})`}` : label;
+    });
+}
+
+export function markdown(source) {
+  const lines = esc(source).split("\n"), out = [];
+  let list = null, para = [];
+  const flush = () => {
+    if (para.length) out.push(`<p>${inline(para.join("<br>"))}</p>`);
+    if (list) out.push(`<${list.tag}>${list.items.map((x) => `<li>${inline(x)}</li>`).join("")}</${list.tag}>`);
+    para = []; list = null;
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i], item = /^\s*(?:([-*•])|(\d+)[.)])\s+(.*)$/.exec(line), head = /^#{1,6}\s+(.*)$/.exec(line);
+    if (/^\s*\|.*\|\s*$/.test(line) && /^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(lines[i + 1] || "")) {
+      flush();
+      const cells = (row) => row.trim().replace(/^\||\|$/g, "").split("|").map((x) => x.trim()), right = cells(lines[i + 1]).map((x) => /-:$/.test(x));
+      const row = (r, tag) => `<tr>${cells(r).map((x, n) => `<${tag}${right[n] ? ' class="num"' : ""}>${inline(x)}</${tag}>`).join("")}</tr>`;
+      let body = "", k = i + 2;
+      for (; /^\s*\|/.test(lines[k] || ""); k++) body += row(lines[k], "td");
+      out.push(`<div class="table-wrap"><table class="table"><thead>${row(line, "th")}</thead><tbody>${body}</tbody></table></div>`);
+      i = k - 1;
+    } else if (head) { flush(); out.push(`<h4>${inline(head[1])}</h4>`); }
+    else if (item) {
+      const tag = item[2] ? "ol" : "ul";
+      if (list?.tag !== tag) { flush(); list = { tag, items: [] }; }
+      list.items.push(item[3]);
+    } else if (!line.trim() || /^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { if (!list || !/^\s*(?:[-*•]|\d+[.)])\s/.test(lines[i + 1] || "")) flush(); }
+    else if (list && /^\s{2,}/.test(line)) list.items[list.items.length - 1] += `<br>${line.trim()}`;
+    else { if (list) flush(); para.push(line); }
+  }
+  flush();
+  return out.join("");
+}
+
+// ------------------------------------------------------------------ Darstellung
+const stepHtml = (s) => `<li class="${s.laeuft ? "busy" : s.ok ? "ok" : "no"}">${s.ok ? icon("check") : ""}<span>${esc(s.text)}</span></li>`;
+
+/** Arbeitsschritte: Was sich geändert hat, steht immer da, der Rest klappt nach der Antwort zusammen. */
+function partsHtml(parts, running) {
+  let out = "", steps = [];
+  const flush = (last) => {
+    if (!steps.length) return;
+    const open = last && running, quiet = open ? [] : steps.filter((s) => s.aendert == null && !s.laeuft), loud = steps.filter((s) => !quiet.includes(s));
+    if (quiet.length) out += `<details class="chat-steps"><summary>${quiet.length === 1 ? esc(quiet[0].text) : `${quiet.length} Schritte`}${icon("chevron")}</summary><ul>${quiet.map(stepHtml).join("")}</ul></details>`;
+    if (loud.length) out += `<ul class="chat-steps">${loud.map(stepHtml).join("")}</ul>`;
+    steps = [];
+  };
+  for (const p of parts) {
+    if (p.art === "schritt") { steps.push(p); continue; }
+    flush(false);
+    if (p.art === "text") out += `<div class="chat-text">${markdown(p.text)}</div>`;
+    if (p.art === "hinweis") out += `<p class="hint">${esc(p.text)}</p>`;
+    if (p.art === "frage") {
+      out += `<div class="ask"><h3>${p.punkte.length > 1 ? "Soll ich das machen?" : esc(p.punkte[0])}</h3>${p.punkte.length > 1 ? `<ul>${p.punkte.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+        ${p.antwort ? `<p>${p.antwort === "ja" ? "Ja" : "Nein"}, ${esc(p.von)}</p>` : `<div class="actions"><button class="btn btn-primary" data-answer="ja">Ja</button><button class="btn" data-answer="nein">Nein</button></div>`}</div>`;
+    }
+  }
+  flush(true);
+  return out;
+}
+
+const bubble = (m) => `<div class="chat-me">${m.wer !== me() ? `<small>${esc(m.wer)}</small>` : ""}<p>${esc(m.text)}</p></div>`;
+
+/** Was gerade geschieht, solange noch nichts zu lesen ist. */
+function waitText() {
+  if (!CLOUD) return "Denkt nach …";
+  if (!talk.sent && talk.view?.stand === "arbeitet") return "Denkt nach …";
+  if (!macState().on) return "Der Mac ist gerade aus. Claude antwortet, sobald er wieder an ist.";
+  return Date.now() - (talk.sent?.at || Date.now()) < 45e3 ? "Wird an den Mac geschickt. Das dauert ein paar Sekunden …"
+    : "Der Mac meldet sich gerade nicht, vermutlich schläft er. Claude antwortet, sobald er aufwacht. Du kannst die Seite so lange schließen.";
+}
+
+function talkHtml() {
+  const v = talk.view, messages = [], busy = working();
+  for (const m of v?.nachrichten || []) {         // eine Antwort in mehreren Schritten steht als eine da
+    const before = messages[messages.length - 1];
+    if (!m.wer && before && !before.wer) before.teile = [...before.teile, ...m.teile]; else messages.push({ ...m });
+  }
+  if (talk.sent) messages.push({ wer: me(), text: talk.sent.text });
+  const last = messages[messages.length - 1];
+  const html = messages.map((m) => (m.wer ? bubble(m) : `<div class="chat-claude">${partsHtml(m.teile, busy && m === last)}</div>`));
+  const quiet = busy && (last?.wer || !last?.teile?.some((p) => p.laeuft || (p.art === "text" && p === last.teile[last.teile.length - 1])));
+  if (quiet) html.push(`<p class="status busy wrap">${waitText()}</p>`);
+  if (v?.stand === "fehler" && !talk.sent) html.push(`<div class="notice err"><span>${esc(v.hinweis || "Das hat nicht geklappt")}.</span>${v.nur_lesen ? "" : '<button class="btn small" data-chat="nochmal">Nochmal</button>'}</div>`);
+  if (talk.error) html.push(`<div class="notice err"><span>${esc(talk.error)}</span></div>`);
+  if (v?.nur_lesen) html.push('<p class="hint">Dieses Gespräch stammt aus einer früheren Fassung und lässt sich nur noch lesen.</p>');
+  else if (v?.lang && !busy) html.push('<p class="hint">Dieses Gespräch ist lang, jede Frage kostet jetzt mehr. Für ein neues Thema fang am besten ein neues an.</p>');
+  return html;
+}
+
+const IDEAS = { angebot: ["Rechnet sich diese Wohnung?", "Was müsste sie kosten, damit es aufgeht?", "Was sollte ich den Anbieter fragen?"],
+  unterlagen: ["Was steht Wichtiges in den Unterlagen?", "Welche Unterlagen fehlen noch?", "Kommt eine Sonderumlage auf uns zu?"],
+  sonst: ["Welche Wohnungen sind am nächsten dran?", "Was steht gerade an?", "Zeig mir Wohnungen in Augsburg bis 250.000 €"] };
+
+function emptyHtml(place) {
+  if (talk.ready === false) {
+    return `<div class="chat-empty"><h3>Claude ist noch nicht verbunden</h3><p>${CLOUD ? "Das richtet ihr am Mac ein, unter Einstellungen → Claude. Danach könnt ihr hier fragen." : "Dafür braucht ihr einen Zugang bei Anthropic. Wie das geht, steht in den Einstellungen."}</p>
+      ${CLOUD ? "" : '<button class="btn btn-primary" data-chat="einrichten">Einrichten</button>'}</div>`;
+  }
+  const ideas = place.uid && talk.about ? (place.ansicht === "unterlagen" ? IDEAS.unterlagen : IDEAS.angebot) : IDEAS.sonst;
+  return `<div class="chat-empty"><h3>Was möchtest du wissen?</h3><p>Claude prüft Angebote mit eurer Rechnung, spielt andere Preise und Zinsen durch, trägt Dinge ein und öffnet Seiten für dich.</p>
+    <div class="chat-ideas">${ideas.map((x) => `<button class="btn" data-idea>${x}</button>`).join("")}</div></div>`;
+}
+
+const listHtml = () => `<div class="chat-list">${talk.list.map((c) => `<div class="row"><button class="row-main" data-talk="${esc(c.id)}"><span class="row-title">${esc(c.titel)}</span><span class="row-sub">${esc(c.von)} · ${ago(c.am)}</span></button>
+    <button class="icon-btn" data-delete="${esc(c.id)}" aria-label="Gespräch löschen" title="Löschen">${icon("close")}</button></div>`).join("") || '<div class="chat-empty"><p>Noch keine Gespräche.</p></div>'}</div>`;
+
+/** Nur anfassen, was sich geändert hat: So bleibt markierter Text markiert, und nichts springt. */
+function patchList(box, parts) {
+  parts.forEach((html, i) => {
+    if (!box.children[i]) box.append(document.createElement("div"));
+    setHtml(box.children[i], html);
+  });
+  while (box.children.length > parts.length) box.lastChild.remove();
+}
+
+function render() {
+  const box = $("#chat"), body = $("#chat-body"), place = app.place();
+  box.hidden = !talk.open;
+  document.documentElement.classList.toggle("chat-on", talk.open);
+  $("#chat-open").classList.toggle("active", talk.open);
+  if (!talk.open) return;
+  const fresh = !talk.view && !talk.sent, follow = body.scrollHeight - body.scrollTop - body.clientHeight < 60 || body.dataset.talk !== String(talk.id);
+  $("#chat-title").textContent = talk.listing ? "Gespräche" : talk.view?.titel || "Claude";
+  $("#chat [data-chat=liste]").classList.toggle("active", talk.listing);
+  patchList(body, talk.listing ? [listHtml()] : fresh && !talk.error ? [talk.id && talk.ready !== false ? '<p class="status busy">Wird geladen …</p>' : emptyHtml(place)] : talkHtml());
+  $("#chat-form").hidden = talk.listing || talk.ready === false || !!talk.view?.nur_lesen;
+  const chip = place.uid && talk.about ? place.label : "";
+  setHtml($("#chat-about"), chip ? `<span>${esc(chip)}</span><button type="button" class="icon-btn" data-chat="ohne" aria-label="Ohne dieses Angebot fragen" title="Ohne dieses Angebot fragen">${icon("close")}</button>` : "");
+  $("#chat-about").hidden = !chip;
+  $("#chat-send").hidden = working() && !talk.sent;
+  $("#chat-send").disabled = !!talk.sent;
+  $("#chat-stop").hidden = !working() || !!talk.sent;
+  body.dataset.talk = String(talk.id);
+  if (follow && !talk.listing) body.scrollTop = body.scrollHeight;
+}
+
+// ------------------------------------------------------------------ Was Claude auf der Seite tut
+const PAGES = { merkliste: "favoriten", portale: "quellen" };
+
+/** Eine Seite öffnen. Auf schmalen Bildschirmen tritt das Gespräch dafür zurück. */
+function command(b) {
+  if (!docked()) close();
+  if (b.uid && b.seite === "anfragen") app.showInquiry(b.uid);
+  else if (b.uid && b.seite === "unterlagen") app.showObject(b.uid);
+  else if (b.uid) { if (b.seite) app.setView(PAGES[b.seite] || b.seite); app.openDrawer(b.uid); }
+  else {
+    app.closeDrawer();
+    if (b.filter) app.showFiltered(b.filter);
+    else if (b.rechner && Object.keys(b.rechner).length) app.fillCalculator(b.rechner);
+    else app.setView(PAGES[b.seite] || b.seite);
+  }
+}
+
+/** Neue Schritte: Befehle für diesen Tab ausführen und die Seite auffrischen, wenn sich Daten geändert haben. first: nur merken. */
+function react(view, first) {
+  const changed = new Set();
+  view.nachrichten.forEach((m) => (m.teile || []).forEach((p, i) => {
+    const key = `${m.nr}/${i}`;
+    if (p.art !== "schritt" || p.laeuft || talk.known.has(key)) return;
+    talk.known.add(key);
+    if (first) return;
+    if (p.aendert != null) changed.add(p.aendert);
+    if (p.befehl?.tab === TAB) command(p.befehl);
+  }));
+  if (changed.size) app.changed(changed);
+}
+
+// ------------------------------------------------------------------ Laden
+async function load() {
+  if (!talk.id || (talk.sent && !talk.sent.there && !talk.view)) return;       // ein neues Gespräch gibt es erst, wenn die Frage angekommen ist
+  const id = talk.id, had = talk.view;
+  const v = await api(`/api/chats/${id}${had ? `?seit=${encodeURIComponent(had.ist)}` : ""}`);
+  if (talk.id !== id || v.gleich) return;
+  const waiting = had?.stand === "arbeitet" || !!talk.sent;
+  if (talk.sent && v.nachrichten.some((m) => m.id === talk.sent.id)) talk.sent = null;
+  talk.view = v;
+  react(v, !had && !waiting);
+  if (waiting && !working()) {          // fertig
+    if (!talk.open) $("#chat-open").classList.add("news");
+    loadList();
+  }
+  render();
+}
+
+async function loadList() {
+  const r = await api("/api/chats").catch(() => null);
+  if (!r) return;
+  talk.list = r.chats; talk.ready = r.bereit; talk.me = r.ich;
+  if (CLOUD && !r.bereit && !talk.open) $("#chat-open").hidden = true; else $("#chat-open").hidden = false;
+  render();
+}
+
+/** Solange Claude arbeitet, wird oft nachgesehen, sonst selten: Der andere kann im selben Gespräch schreiben. */
+function plan(soon = false) {
+  clearTimeout(talk.timer);
+  if (!talk.open && !working()) return;
+  const ms = soon ? 50 : working() ? (CLOUD ? 3000 : document.hidden ? 1500 : 350) : CLOUD ? 30e3 : 5000;
+  talk.timer = setTimeout(async () => {
+    try { if (!document.hidden || working()) await load(); if (talk.sent) render(); } catch (e) { if (!talk.view && !talk.sent) { talk.id = null; render(); } }      // inzwischen gelöscht
+    plan();
+  }, ms);
+}
+
+function show(id) {
+  Object.assign(talk, { id, view: null, sent: null, listing: false, error: "", known: new Set() });
+  store.set("immo_chat", id || "");
+  render();
+  plan(true);
+}
+
+// ------------------------------------------------------------------ Fragen, antworten, anhalten
+const change = (how, body = {}) => api(`/api/chats/${talk.id}/${how}`, { method: "POST", body: JSON.stringify({ ...body, tab: TAB }) });
+
+async function send(text) {
+  text = text.trim();
+  if (!text || talk.sent || talk.view?.stand === "arbeitet") return;
+  const place = app.place(), id = randomId();
+  if (!talk.id) { talk.id = randomId(); store.set("immo_chat", talk.id); }
+  Object.assign(talk, { sent: { id, text, at: Date.now() }, error: "" });
+  $("#chat-text").value = "";
+  grow();
+  render();
+  const body = $("#chat-body");
+  body.scrollTop = body.scrollHeight;
+  try {
+    await change("frage", { id, text, ansicht: place.ansicht, uid: talk.about ? place.uid : null });
+    if (talk.sent?.id === id) talk.sent.there = true;
+  } catch (e) {
+    Object.assign(talk, { sent: null, error: e.message });
+    if (!talk.view) talk.id = null;
+    if (!$("#chat-text").value) $("#chat-text").value = text;       // nichts Getipptes verlieren
+    grow();
+    render();
+  }
+  plan(true);
+}
+
+async function act(how, body) {
+  const v = talk.view;
+  if (how !== "stopp") {                // gleich zeigen, was geklickt ist. Der nächste Stand vom Mac bestätigt es
+    const parts = v.nachrichten.flatMap((m) => m.teile || []), asked = parts.filter((p) => p.art === "frage" && !p.antwort).pop();
+    if (how === "antwort" && asked) Object.assign(asked, { antwort: body.ja ? "ja" : "nein", von: me() });
+    v.stand = "arbeitet";
+    render();
+  }
+  try { await change(how, body); } catch (e) { toast(e.message, 5000); talk.view = null; }          // hat nicht geklappt: alles neu laden
+  plan(true);
+}
+
+/** Das Feld wächst mit dem Text. */
+function grow() {
+  const el = $("#chat-text");
+  el.style.height = "auto";
+  el.style.height = `${Math.min(el.scrollHeight + 2, 180)}px`;
+}
+
+// ------------------------------------------------------------------ Öffnen und schließen
+export function close() {
+  talk.open = false;
+  store.set("immo_chat_offen", "");
+  render();
+  plan();
+}
+
+/** about: zu diesem Angebot, dann beginnt ein neues Gespräch. */
+export function openChat({ about = false } = {}) {
+  talk.open = true;
+  $("#chat-open").classList.remove("news");
+  store.set("immo_chat_offen", "1");
+  if (about && !working()) { talk.about = true; if (talk.view?.nachrichten.length || talk.listing) show(null); }
+  render();
+  loadList();
+  plan(true);
+  if (docked() || !about) $("#chat-text").focus({ preventScroll: true });
+}
+
+/** Die Seite hat gewechselt: Der Bezug unter dem Gespräch zeigt, worum es jetzt geht. */
+export function chatPlace() {
+  talk.about = true;
+  if (talk.open) render();
+}
+
+export function initChat(functions) {
+  app = functions;
+  const box = $("#chat"), field = $("#chat-text");
+  $("#chat-open").onclick = () => (talk.open ? close() : openChat());
+  box.addEventListener("click", async (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    const d = b.dataset;
+    if (d.offer) { if (!docked()) close(); app.openDrawer(d.offer); }
+    if ("idea" in d) send(b.textContent);
+    if (d.answer) act("antwort", { ja: d.answer === "ja" });
+    if (d.talk) show(d.talk);
+    if (d.delete && confirm("Dieses Gespräch für euch beide löschen?")) {
+      try { await api(`/api/chats/${d.delete}/loeschen`, { method: "POST", body: "{}" }); } catch (x) { toast(x.message); return; }
+      talk.list = talk.list.filter((c) => c.id !== d.delete);
+      if (talk.id === d.delete) Object.assign(talk, { id: null, view: null, sent: null });
+      render();
+    }
+    if (d.chat === "zu") close();
+    if (d.chat === "neu") { show(null); field.focus(); }
+    if (d.chat === "liste") { talk.listing = !talk.listing; render(); if (talk.listing) loadList(); }
+    if (d.chat === "ohne") { talk.about = false; render(); field.focus(); }
+    if (d.chat === "nochmal") act("nochmal");
+    if (d.chat === "stopp") act("stopp");
+    if (d.chat === "einrichten") { if (!docked()) close(); app.setView("claude"); }
+  });
+  $("#chat-form").addEventListener("submit", (e) => { e.preventDefault(); send(field.value); });
+  field.addEventListener("input", grow);
+  field.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(hover: hover)").matches) { e.preventDefault(); send(field.value); }      // am Handy macht Enter eine neue Zeile
+  });
+  box.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); $("#chat-open").focus(); } });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && (talk.open || working())) plan(true); });
+  talk.id = store.get("immo_chat") || null;
+  talk.open = store.get("immo_chat_offen") === "1" && docked();
+  if (!CLOUD) $("#chat-open").hidden = false;
+  loadList();
+  if (talk.open) { render(); plan(true); }
+}
+/** Lässt sich hier fragen? */
+export const chatReady = () => !!talk.ready;
+export const chatChanged = () => loadList();

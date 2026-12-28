@@ -3,7 +3,7 @@
 //   online   verschlüsselte Dateien aus dem privaten Daten-Repo auf GitHub. Entschlüsselt wird erst hier im Browser.
 // Änderungen im Online-Dashboard werden als verschlüsselte Dateien unter aktionen/ abgelegt; der Mac führt sie aus
 // (jede Minute, solange er an ist). Bis dahin zeigt das Dashboard sie schon als „ausstehend“ an.
-import { esc, randomId } from "./util.js?v=229bb14f8a";
+import { esc, randomId } from "./util.js?v=0118aa3793";
 
 export const CLOUD = document.documentElement.hasAttribute("data-online");
 export const MAX_FILE = 60 * 1024 * 1024;
@@ -132,10 +132,13 @@ async function loadActions() {
   return changed;
 }
 
+/** Liste der Gespräche mit Claude. Gibt es noch keine, fehlt die Datei. */
+const loadChats = () => load("chats.bin").catch(() => false);
+
 /** Holt den neuesten Stand. Rückgabe: hat sich etwas geändert? */
 export async function refresh() {
   if (!session) throw new NeedLogin("");
-  const [a, b] = await Promise.all([load("post.bin"), load("angebote.bin"), load("puls.bin")]);
+  const [a, b] = await Promise.all([load("post.bin"), load("angebote.bin"), load("puls.bin"), loadChats()]);
   const c = await loadActions();
   if (!post() || !offers()) throw new Error("Der Mac hat noch keine Daten hochgeladen. Bitte in ein paar Minuten noch einmal.");
   const done = new Set(post().erledigt);
@@ -229,6 +232,12 @@ function apply(a) {
     const it = view.nachUid.get(a.uid);
     if (it && a.notes != null) it.notes = a.notes;
     if (it && (a.user_status ?? a.gemerkt) != null) setMark(it, a);
+  } else if (a.art === "werte") {           // gerechnet wird am Mac
+    const it = view.nachUid.get(a.uid);
+    if (it) {
+      it.own_values = Object.fromEntries(Object.entries({ ...it.own_values, ...a.werte }).filter(([, x]) => x != null));
+      it.pending_values = true;
+    }
   } else if (a.art === "anfrage" && q) {
     q.state = a.state === "auto" ? null : a.state;
     q.shown_state = q.state || q.auto_state;
@@ -263,6 +272,9 @@ function apply(a) {
       }
       break;
     }
+  } else if (a.art === "auswerten") {
+    const x = (view.auswertungen ??= {})[a.uid];
+    if (x) Object.assign(x, { stand: "laeuft", schritt: macState().on ? "Wartet auf den Mac" : "Beginnt, sobald der Mac wieder an ist" });
   } else if (a.art === "unterlage") {
     eachDocument((d) => { if (d.id === a.doc) d.kind = a.kind; });
   } else if (a.art === "upload") {
@@ -382,6 +394,20 @@ function stats() {
   };
 }
 
+/** Dasselbe wie brief() in auswertung.py. */
+const briefOf = (x) => (x?.stand ? { stand: x.stand, am: x.am, neu: x.neu.length, kritisch: x.ergebnis ? x.ergebnis.punkte.filter((p) => p.gewicht === "kritisch").length : null } : null);
+
+/** Gespräche mit Claude: Fragen gehen als Änderung an den Mac, der legt die Antwort unter chats/ ab. */
+async function chatApi([, id, how], method, body, since) {
+  if (!id) { await loadChats(); return cache["chats.bin"]?.value || { bereit: false, chats: [] }; }
+  if (method === "POST") return act({ ...body, art: "chat", wie: how, chat: id }, body.id);
+  const path = `chats/${id}.bin`;
+  await load(path);
+  const v = cache[path]?.value;
+  if (!v) throw new Error("Dieses Gespräch gibt es nicht mehr");
+  return v.ist === since ? { ist: since, gleich: true } : v;
+}
+
 // ------------------------------------------------------------- API-Ersatz
 async function cloudApi(path, opts = {}) {
   if (!view) await refresh();
@@ -393,6 +419,7 @@ async function cloudApi(path, opts = {}) {
     if (parts.length === 1) return listListings(p);
     const it = view.nachUid.get(parts[1]);
     if (!it) throw new Error("Das Inserat ist nicht mehr in der Liste");
+    if (last === "werte") return act({ art: "werte", uid: it.uid, werte: body.werte });
     if (method === "PATCH") {
       const r = await act({ art: "angebot", uid: it.uid, ...body }), d = body.gemerkt && view.entwuerfe.find(sameAs(it));
       const { status, user_status, gemerkt } = view.nachUid.get(it.uid);
@@ -413,8 +440,14 @@ async function cloudApi(path, opts = {}) {
     if (body.seen) return act({ art: "gelesen", uid: parts[1] });
   }
   if (parts[0] === "messages") return act({ art: "zuordnung", ...body });
+  if (parts[0] === "chats") return chatApi(parts, method, body, p.get("seit"));
+  if (parts[0] === "auswertung") {
+    if (method === "POST") return act({ art: "auswerten", uid: parts[1], neu: !!body.neu });
+    const x = view.auswertungen?.[parts[1]] || { uid: parts[1], stand: null, ergebnis: null, neu: [], dateien: {}, lesbar: 0, zu_lesen: 0, seiten: 0, kosten: 0 };
+    return { ...x, bereit: !!cache["chats.bin"]?.value?.bereit };
+  }
   if (parts[0] === "documents") {
-    if (parts.length === 1) return { items: view.unterlagen, arten: view.arten };
+    if (parts.length === 1) return { items: view.unterlagen.map((it) => ({ ...it, auswertung: briefOf(view.auswertungen?.[it.uid]) })), arten: view.arten };
     return act({ art: "unterlage", doc: parts[1], kind: body.kind });
   }
   if (method === "GET") {

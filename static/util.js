@@ -75,7 +75,7 @@ const signed = (v) => `${v < 0 ? "−" : "+"} ${fmtEur(Math.abs(v))}`;
 const capital = (t) => t[0].toUpperCase() + t.slice(1);
 
 /** Woher die Miete in der Rechnung kommt. */
-const rentKind = (qc) => (qc.rent_basis_kind === "ist" ? (qc.rent_high ? "sehr hoch" : "laut Inserat") : qc.rent_basis_kind ? (qc.rent_estimated_from_neighbour ? "geschätzt" : "Mietspiegel") : "unbekannt");
+const rentKind = (qc) => (qc.rent_basis_kind === "ist" ? (qc.rent_own ? "selbst eingetragen" : qc.rent_high ? "sehr hoch" : "laut Inserat") : qc.rent_basis_kind ? (qc.rent_estimated_from_neighbour ? "geschätzt" : "Mietspiegel") : "unbekannt");
 
 /** Überschriften der Spalten. Mit sort lässt sich nach Preis und Rechnung sortieren. */
 export function offersHead(sort) {
@@ -103,7 +103,7 @@ export function offerHtml(it, nearFrom) {
     <div class="offer-tools">
       <button class="icon-btn star ${fav ? "on" : ""}" data-act="fav" aria-pressed="${fav}" aria-label="Merken" title="${fav ? "Von der Merkliste nehmen" : "Merken"}">${icon("star")}</button>
       <button class="icon-btn" data-act="hide" aria-label="Verwerfen" title="Verwerfen">${icon("close")}</button>
-      <a class="icon-btn out" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer" aria-label="Inserat öffnen" title="Inserat öffnen">${icon("open")}</a>
+      ${it.url ? `<a class="icon-btn out" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer" aria-label="Inserat öffnen" title="Inserat öffnen">${icon("open")}</a>` : ""}
     </div>
   </article>`;
 }

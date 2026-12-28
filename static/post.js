@@ -1,10 +1,10 @@
 // E-Mails und Unterlagen: Seiten „Anfragen“ (Entwürfe und Gesendetes) und „Unterlagen“, Dateiansicht, beides auch im Angebot.
-import { $, $$, esc, fmtEur, fmtNum, fmtDay, fmtSize, fmtWhen, ago, count, icon, isNew, setHtml, toast, randomId, wakeHelper, offState } from "./util.js?v=229bb14f8a";
-import { CLOUD, api, macState, uploadFile, fileUrl } from "./cloud.js?v=229bb14f8a";
+import { $, $$, esc, fmtEur, fmtNum, fmtDay, fmtSize, fmtWhen, ago, count, icon, chevron, isNew, setHtml, toast, randomId, wakeHelper, offState } from "./util.js?v=0118aa3793";
+import { CLOUD, api, macState, uploadFile, fileUrl } from "./cloud.js?v=0118aa3793";
 
 let app = {};           // Funktionen aus app.js: openDrawer, closeDrawer, refreshStats, setView, setSub
 const later = () => (CLOUD ? (macState().on ? "Wird in den nächsten Minuten übernommen" : "Wird übernommen, sobald der Mac wieder an ist") : "Gespeichert");
-const factsOf = (it) => [it.municipality || it.city, it.living_area && `${fmtNum(it.living_area)} m²`, it.price && fmtEur(it.price)].filter(Boolean).join(" · ");
+export const factsOf = (it) => [it.municipality || it.city, it.living_area && `${fmtNum(it.living_area)} m²`, it.price && fmtEur(it.price)].filter(Boolean).join(" · ");
 const patch = (path, body) => api(path, { method: "PATCH", body: JSON.stringify(body) });
 
 // ------------------------------------------------------------------ Unterlagen eines Objekts
@@ -43,11 +43,12 @@ function docHtml(d) {
   </div>`;
 }
 
-function docsHtml(uid, docs) {
+/** note: was unter einer Datei noch stehen soll */
+export function docsHtml(uid, docs, note = () => "") {
   const sorted = kinds.flatMap((k) => docs.filter((d) => d.kind === k.key));
   return `<div class="docs" data-docs="${esc(uid)}">
     ${checklistHtml(docs)}
-    ${sorted.length ? `<div class="doc-rows">${sorted.map(docHtml).join("")}</div>` : '<p class="hint">Noch keine Dateien. Anhänge aus Antworten erscheinen hier von selbst.</p>'}
+    ${sorted.length ? `<div class="doc-rows">${sorted.map((d) => docHtml(d) + note(d)).join("")}</div>` : '<p class="hint">Noch keine Dateien. Anhänge aus Antworten erscheinen hier von selbst.</p>'}
     <label class="btn small doc-add"><input type="file" multiple hidden accept=".pdf,.jpg,.jpeg,.png,.heic,.tif,.tiff,.zip,.doc,.docx,.xls,.xlsx,.odt,.ods,.rtf,.txt,.csv"><span>Datei hinzufügen</span></label>
   </div>`;
 }
@@ -75,7 +76,8 @@ export function closeViewer() {
   return true;
 }
 
-async function openDoc(doc) {
+/** page: Bei PDFs gleich diese Seite zeigen */
+export async function openDoc(doc, page = 0) {
   if (!VIEWABLE.includes(doc.mime)) { await saveDoc(doc); toast("Diese Datei lässt sich nicht im Browser anzeigen und wurde heruntergeladen"); return; }
   $("#viewer-name").textContent = doc.name;
   $("#viewer-body").innerHTML = '<p class="viewer-wait">Wird geladen …</p>';
@@ -86,7 +88,7 @@ async function openDoc(doc) {
     if ($("#viewer").hidden || $("#viewer-name").textContent !== doc.name) return;
     viewerUrl = url;
     const el = document.createElement(doc.mime === "application/pdf" ? "iframe" : "img");
-    el.src = url;
+    el.src = page && el.tagName === "IFRAME" ? `${url}#page=${page}` : url;
     if (el.tagName === "IFRAME") el.title = doc.name; else el.alt = doc.name;
     $("#viewer-body").replaceChildren(el);
   } catch (e) { $("#viewer-body").innerHTML = `<p class="viewer-wait">${esc(e.message)}</p>`; }
@@ -136,7 +138,7 @@ const MSG_KIND = { antwort: "Antwort", automatisch: "Automatische Antwort", unzu
 const inq = { items: [], entwuerfe: [], filter: "", open: null, tab: "mails", replies: new Map(), edits: new Map(), ids: new Map(), hidden: [] };
 try { inq.hidden = JSON.parse(localStorage.getItem("immo_fehler_weg") || "[]"); } catch (_) { /* egal */ }
 export const openErrors = (errors) => (errors || []).filter((f) => !inq.hidden.includes(f.id));
-const wide = () => matchMedia("(min-width: 1001px)").matches;      // Liste und Inhalt nebeneinander
+const wide = () => $(".main").clientWidth > 1000;      // Liste und Inhalt nebeneinander, wie in styles.css
 
 let shown = "";
 /** Holt den neuesten Stand. Rückgabe: Hat sich etwas geändert? */
@@ -251,7 +253,7 @@ function stateSelect(it) {
 
 const headHtml = (it) => `<button class="back" data-back>${icon("chevron")}Zurück</button>
       <h2>${esc(it.title)}</h2>
-      <p class="row-sub">${esc(factsOf(it))} · <button class="link" data-open-listing>Zum Objekt</button> · <a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Zum Inserat</a></p>`;
+      <p class="row-sub">${esc(factsOf(it))} · <button class="link" data-open-listing>Zum Objekt</button>${it.url ? ` · <a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Zum Inserat</a>` : ""}</p>`;
 
 function detailHtml(it) {
   const mails = [{ first: true, kind: "eigene", received_at: it.sent_at, subject: it.subject, body: it.body }, ...it.messages];
@@ -287,7 +289,8 @@ function formNote(d, helper) {
   return `<div class="draft-note"><p>${[why, where, how, mail, esc(d.hint)].filter(Boolean).join(" ")}</p>
       ${d.known ? "" : '<form class="mail-form"><input name="email" type="email" required pattern=".+@.+[.].+" placeholder="E-Mail des Anbieters, falls du sie kennst" aria-label="E-Mail des Anbieters" autocomplete="off"><button class="btn">Übernehmen</button></form>'}</div>`;
 }
-const copyLink = (it, main = true) => `<a class="btn ${main ? "btn-primary" : ""}" data-copy-text href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Text kopieren und Inserat öffnen</a>`;
+const copyLink = (it, main = true) => (it.url ? `<a class="btn ${main ? "btn-primary" : ""}" data-copy-text href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Text kopieren und Inserat öffnen</a>`
+  : `<button type="button" class="btn ${main ? "btn-primary" : ""}" data-copy-text>Text kopieren</button>`);
 
 function draftRow(d) {
   const covers = d.check_ratio && Math[d.check_pass ? "round" : "floor"](d.check_ratio * 100);
@@ -483,6 +486,18 @@ export function showInquiry(uid) {
   app.setView("anfragen");
 }
 
+/** Lässt sich dem Anbieter zu diesem Angebot schon antworten? */
+export const canReply = (uid) => inq.items.some((x) => x.uid === uid && x.reply_address && isSent(x) && !x.pending);
+
+/** Fragen aus der Auswertung in das Antwortfeld legen. Gesendet wird erst, wenn jemand auf Senden klickt. */
+export function prepareReply(uid, questions) {
+  const before = replyOf(uid);
+  if (before !== emptyReply() && !confirm("Im Antwortfeld steht schon etwas. Mit den Fragen ersetzen?")) return;
+  inq.replies.set(uid, `Guten Tag,\n\nvielen Dank für die Unterlagen. Dazu habe ich noch ein paar Fragen:\n\n${questions}\n\n${inq.signatur}`);
+  showInquiry(uid);
+  toast("Die Fragen stehen im Antwortfeld. Lies sie durch, bevor du sendest.", 5000);
+}
+
 export function showDrafts() {
   Object.assign(inq, { filter: "entwuerfe", open: null });
   app.setView("anfragen");
@@ -519,37 +534,43 @@ async function sendReply() {
 }
 
 // ------------------------------------------------------------------ Seite „Unterlagen“
-const lib = { items: [], q: "", kind: "", open: new Set(), touched: false };
+const lib = { items: [], q: "", kind: "" };
 
 export async function loadDocuments() {
   try {
     const r = await api("/api/documents");
     lib.items = r.items; kinds = r.arten; lib.folder = r.ordner;
     renderDocuments();
+    return r.items;
   } catch (e) { $("#doc-list").innerHTML = `<div class="empty"><h3>Konnte nicht laden</h3>${esc(e.message)}</div>`; throw e; }
+}
+
+/** Kurz, wie weit Claude mit diesen Unterlagen ist. */
+function evalTag(it, n) {
+  const a = it.auswertung;
+  if (!a || !n) return "";
+  if (a.stand === "laeuft") return '<span class="tag">Wird ausgewertet</span>';
+  if (!a.am) return "";
+  return a.neu ? `<span class="tag new">${count(a.neu, "neue Datei", "neue Dateien")}</span>` : a.kritisch ? `<span class="tag gone">${count(a.kritisch, "kritischer Punkt", "kritische Punkte")}</span>` : '<span class="tag good">Ausgewertet</span>';
 }
 
 function renderDocuments() {
   const all = lib.items.flatMap((i) => i.documents);
   remember(all);
   $("#doc-kind").innerHTML = `<option value="">Alle Arten (${all.length})</option>` + kinds.filter((k) => all.some((d) => d.kind === k.key)).map((k) => `<option value="${k.key}" ${lib.kind === k.key ? "selected" : ""}>${esc(k.label)} (${all.filter((d) => d.kind === k.key).length})</option>`).join("");
-  const words = lib.q.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = lib.q.toLowerCase().split(/\s+/).filter(Boolean), searching = !!(lib.kind || words.length), wanted = kinds.filter((k) => k.wanted);
   const hit = (...v) => { const hay = v.join(" ").toLowerCase(); return words.every((w) => hay.includes(w)); };
   const items = lib.items.map((it) => {
     const docs = it.documents.filter((d) => (!lib.kind || d.kind === lib.kind) && hit(it.title, factsOf(it), d.name, kindLabel(d.kind), d.year || ""));
-    return { ...it, docs, show: lib.kind || words.length ? docs.length : true };
-  }).filter((it) => it.show);
-  if (!lib.touched && items.length) lib.open = new Set(items.filter((i) => i.documents.length).slice(0, 3).map((i) => i.uid));
-  const searching = lib.kind || words.length, wanted = kinds.filter((k) => k.wanted);
-  $("#doc-bar").hidden = !all.length;
+    return { ...it, docs };
+  }).filter((it) => !searching || it.docs.length);
+  $("#doc-bar").hidden = !all.length || !$("#doc-page").hidden;
   app.setSub("unterlagen", documentSummary(lib.items));
   $("#doc-list").innerHTML = items.map((it) => {
     const n = useful(it.documents).length, there = wanted.filter((k) => it.documents.some((d) => d.kind === k.key)).length;
-    return `<details class="object" data-uid="${esc(it.uid)}" ${searching || lib.open.has(it.uid) ? "open" : ""}>
-      <summary><span class="row-main"><span class="object-title">${esc(it.title)}</span><span class="row-sub">${esc(factsOf(it))}${it.sent_at ? ` · angefragt am ${fmtDay(it.sent_at)}` : ""}</span></span>
-        <span class="row-side">${n ? `${files(n)}<br><small>${there} von ${wanted.length} wichtigen da</small>` : "Noch nichts da"}</span><span class="chev">${icon("chevron")}</span></summary>
-      <div class="object-body">${docsHtml(it.uid, it.docs)}
-        <div class="actions wrap"><button class="link" data-open-listing>Zum Objekt</button>${it.sent_at ? '<button class="link" data-open-mails>E-Mails ansehen</button>' : ""}</div></div></details>`;
+    return `<div class="object" data-uid="${esc(it.uid)}"><button class="object-row" data-open-object><span class="row-main"><span class="object-title">${esc(it.title)}</span><span class="row-sub">${esc(factsOf(it))}${it.sent_at ? ` · angefragt am ${fmtDay(it.sent_at)}` : ""}</span></span>
+        ${evalTag(it, n)}<span class="row-side">${n ? `${files(n)}<br><small>${there} von ${wanted.length} wichtigen da</small>` : "Noch nichts da"}</span>${chevron}</button>
+      ${searching ? `<div class="doc-rows">${it.docs.map(docHtml).join("")}</div>` : ""}</div>`;
   }).join("") || (lib.items.length ? '<div class="empty"><h3>Nichts gefunden</h3></div>'
     : '<div class="empty"><h3>Hier landet, was die Anbieter schicken.</h3>PDFs werden von selbst nach Objekt und Art sortiert.<br>Eigene Dateien könnt ihr in jedem Angebot hinzufügen.</div>');
 }
@@ -562,11 +583,15 @@ export async function drawerDocs(uid) {
   kinds = r.arten;
   const it = r.items.find((x) => x.uid === uid), docs = it?.documents || [];
   remember(docs);
-  box.innerHTML = `<h3>Unterlagen${it?.sent_at ? '<button class="link" data-open-mails>E-Mails ansehen</button>' : ""}</h3>${docsHtml(uid, docs)}`;
+  const right = useful(docs).length ? `<button class="link" data-open-object>${it.auswertung?.am ? "Zur Auswertung" : "Auswerten"}</button>` : it?.sent_at ? '<button class="link" data-open-mails>E-Mails ansehen</button>' : "";
+  box.innerHTML = `<h3>Unterlagen${right}</h3>${docsHtml(uid, docs)}`;
   if (!box.dataset.bound) {
     box.dataset.bound = "1";
     bindDocs(box, () => { drawerDocs(uid).catch((e) => toast(e.message)); app.refreshStats(); });
-    box.addEventListener("click", (e) => { if (e.target.closest("[data-open-mails]")) showInquiry(uid); });
+    box.addEventListener("click", (e) => {
+      if (e.target.closest("[data-open-mails]")) showInquiry(uid);
+      if (e.target.closest("[data-open-object]")) app.showObject(uid);
+    });
   }
 }
 
@@ -664,16 +689,7 @@ export function initPost(functions) {
   });
 
   const list = $("#doc-list");
-  list.addEventListener("toggle", (e) => {
-    const { uid } = e.target.dataset;
-    if (!uid || lib.q || lib.kind) return;
-    if (e.target.open !== lib.open.has(uid)) lib.touched = true;
-    e.target.open ? lib.open.add(uid) : lib.open.delete(uid);
-  }, true);
-  list.addEventListener("click", (e) => {
-    if (e.target.closest("[data-open-listing]")) app.openDrawer(uidOf(e));
-    if (e.target.closest("[data-open-mails]")) showInquiry(uidOf(e));
-  });
+  list.addEventListener("click", (e) => { if (e.target.closest("[data-open-object]")) app.showObject(uidOf(e)); });
   bindDocs(list, () => { loadDocuments(); app.refreshStats(); });
   let t;
   $("#doc-q").addEventListener("input", (e) => { clearTimeout(t); t = setTimeout(() => { lib.q = e.target.value.trim(); renderDocuments(); }, 200); });

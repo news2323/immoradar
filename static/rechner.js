@@ -1,7 +1,7 @@
 // Finanzierungsrechner: aus Kaufpreis, Nebenkosten, Eigenkapital und Zinsbindung wird die monatliche Rate.
 // Als eigene Seite und in jedem Angebot. Gerechnet wird nur im Browser, die Eingaben bleiben auf diesem Gerät.
-import { $, $$, count, fmtEur, icon, lineHtml, setHtml } from "./util.js?v=229bb14f8a";
-import { api } from "./cloud.js?v=229bb14f8a";
+import { $, $$, count, fmtEur, icon, lineHtml, setHtml } from "./util.js?v=0118aa3793";
+import { api } from "./cloud.js?v=0118aa3793";
 
 const TERMS = [5, 10, 15, 20, 25, 30];
 /** Zins je Zinsbindung, Abstand zu 10 Jahren in Prozentpunkten (Dr. Klein, 28.12.2026). 25 Jahre steht dort nicht, der Wert liegt zwischen 20 und 30. */
@@ -179,6 +179,13 @@ export async function financePanel(it) {
       <div class="finance-out"></div>
     </div>`;
   connect(box, v, first, it);
+}
+
+/** Werte von Claude in den Rechner legen, als hätte sie jemand eingetragen. */
+export async function fillCalculator({ rate, ...values }) {
+  await loadStart();
+  const years = values.years || own.years || start.years;
+  keep({ ...values, ...(rate == null ? {} : { base: cents(rate - EXTRA[years]) }) });
 }
 
 export function initCalculator(callbacks) {

@@ -1,12 +1,14 @@
 // ImmoRadar Dashboard – ohne Build-Schritt, reines ES-Modul.
 // Derselbe Code läuft am Mac und online; woher die Daten kommen, regelt cloud.js.
-import { $, $$, esc, fmtEur, fmtNum, pct, count, ago, fmtDate, fmtWhen, icon, lineHtml, setHtml, toast, placeOf, realPhoto, keyword, coverOf, isNew, offState, lastSeen, offerHtml, offersHead, shownOffers, names } from "./util.js?v=229bb14f8a";
-import { CLOUD, api, refresh, macState, person, logout, NeedLogin, showLogin } from "./cloud.js?v=229bb14f8a";
-import { initPost, loadInquiries, loadDocuments, drawerDocs, inquiryPanel, showInquiry, closeViewer, isWriting } from "./post.js?v=229bb14f8a";
-import { initCalculator, showCalculator, financePanel } from "./rechner.js?v=229bb14f8a";
-import { initStart, loadStart, renderNumbers, countsOf, topLabel, troubleOf } from "./start.js?v=229bb14f8a";
+import { $, $$, esc, fmtEur, fmtNum, pct, count, ago, fmtDate, fmtWhen, icon, lineHtml, setHtml, toast, placeOf, realPhoto, keyword, coverOf, isNew, offState, lastSeen, offerHtml, offersHead, shownOffers, names } from "./util.js?v=0118aa3793";
+import { CLOUD, api, refresh, macState, person, logout, NeedLogin, showLogin } from "./cloud.js?v=0118aa3793";
+import { initPost, loadInquiries, loadDocuments, drawerDocs, inquiryPanel, showInquiry, closeViewer, isWriting } from "./post.js?v=0118aa3793";
+import { initCalculator, showCalculator, financePanel, fillCalculator } from "./rechner.js?v=0118aa3793";
+import { initDossier, showObject, leaveObject, openObject } from "./auswertung.js?v=0118aa3793";
+import { initChat, openChat, chatPlace, chatReady, chatChanged } from "./chat.js?v=0118aa3793";
+import { initStart, loadStart, renderNumbers, countsOf, topLabel, troubleOf } from "./start.js?v=0118aa3793";
 
-let online = null, send = null;         // Einstellungen „Online-Zugang“ und „Anfragen“, gibt es nur am Mac
+let online = null, send = null, claude = null;          // Einstellungen „Online-Zugang“, „Anfragen“ und „Claude“, gibt es nur am Mac
 let first = null;                       // die ersten Zahlen; bis sie da sind, stehen Platzhalter auf der Seite
 
 const NO_FILTERS = { q: "", group: "", property_type: "", source: "", rented: "", price_max: "", area_min: "" };
@@ -23,6 +25,8 @@ const state = {
   wasRunning: false,
   subs: {},                             // graue Zeile neben der Überschrift je Seite
   trail: [],                            // Angebote, durch die man in den Details blättern kann
+  object: null,                         // Angebot, dessen Unterlagen offen sind
+  item: null,                           // Angebot in den offenen Details
 };
 
 const STATUS_NAMES = { neu: "Neu", kontaktiert: "Kontaktiert", besichtigt: "Besichtigt", verworfen: "Verworfen" };
@@ -42,6 +46,7 @@ const VIEWS = {
   bewertung: { title: "Einstellungen", section: "bewertung", set: true, sub: CLOUD ? "Ändern lassen sie sich am Mac" : "" },
   quellen: { title: "Einstellungen", section: "quellen", set: true },
   versand: { title: "Einstellungen", section: "versand", set: true, local: true },
+  claude: { title: "Einstellungen", section: "claude", set: true, local: true },
   online: { title: "Einstellungen", section: "online", set: true, local: true },
 };
 const usable = (view) => !!VIEWS[view] && !(CLOUD && VIEWS[view].local);
@@ -65,12 +70,16 @@ function showTitle() {
   $("#page-sub").textContent = (state.subs[state.view] ?? v.sub ?? "").replace(/\.$/, "");
 }
 
-function setView(view) {
+/** uid: „Unterlagen“ hat für jedes Angebot eine eigene Unterseite, #unterlagen/<uid>. */
+function setView(view, uid = null) {
   if (view === "einstellungen") view = remembered.get("immo_einstellung") || "bewertung";
   if (!usable(view)) view = "uebersicht";
   const v = VIEWS[view];
-  if (state.view !== view) window.scrollTo(0, 0);
+  if (view !== "unterlagen") uid = null;
+  if (state.view !== view || state.object !== uid) window.scrollTo(0, 0);
   state.view = view;
+  state.object = uid;
+  if (!uid) leaveObject();
   $$(".nav-item").forEach((b) => {
     b.classList.toggle("active", b.dataset.go === view);
     if (b.dataset.go === view) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
@@ -89,12 +98,48 @@ function setView(view) {
     loadListings(true);
   } else if (view === "rechner") showCalculator().catch(problem);
   else if (view === "anfragen") loadInquiries().catch(problem);
-  else if (view === "unterlagen") loadDocuments().catch(problem);
+  else if (view === "unterlagen") showDocuments().catch(problem);
   else if (view === "online") online.loadOnline(() => state.view === "online").catch(problem);
   else if (view === "versand") send.loadSend(() => state.view === "versand").catch(problem);
+  else if (view === "claude") claude.loadClaude().catch(problem);
   else if (view === "quellen") { renderSources(); loadRuns(); }
   else if (view === "bewertung") renderRules();
-  history.replaceState(null, "", `#${view}`);
+  history.replaceState(null, "", `#${view}${uid ? `/${encodeURIComponent(uid)}` : ""}`);
+  chatPlace();
+}
+const goHash = () => { const [view, uid] = location.hash.slice(1).split("/"); setView(view, uid ? decodeURIComponent(uid) : null); };
+
+/** Seite „Unterlagen“: die Liste oder ein einzelnes Angebot. */
+async function showDocuments() {
+  const uid = state.object;
+  $("#doc-list").hidden = !!uid;
+  $("#doc-page").hidden = !uid;
+  const items = await loadDocuments();
+  if (uid && uid === state.object) await showObject(uid, items);
+}
+
+// ------------------------------------------------------------------- Gespräch mit Claude: worum es geht und was es ändert
+function place() {
+  const it = state.open ? state.item : null, doc = !it && state.view === "unterlagen" ? openObject() : null;
+  return { ansicht: state.view, uid: it?.uid || doc?.uid || null, label: it ? `${placeOf(it)}, ${fmtEur(it.price)}` : doc?.label || "" };
+}
+
+function showFiltered(filter) {
+  resetFilters();
+  Object.assign(state.filters, { sort: "beste" }, filter);
+  for (const [key, id] of Object.entries(FIELDS)) $(id).value = state.filters[key];
+  setView("angebote");
+}
+
+/** Claude hat etwas geändert: zeigen, was jetzt gilt. Online kommt der neue Stand erst, wenn der Mac ihn hochgeladen hat. */
+async function changed(uids) {
+  if (CLOUD) for (const s of [3, 6, 12, 20]) { await new Promise((r) => setTimeout(r, s * 1000)); if (await refresh()) break; }
+  await refreshStats();
+  if (state.open && (uids.has(state.open) || uids.has("")) && document.activeElement?.id !== "notes") openDrawer(state.open, state.trail);
+  if (VIEWS[state.view].section === "angebote") loadListings(true);
+  else if (state.view === "rechner" || state.view === "claude" || isWriting()) return;
+  else if (state.view === "bewertung") renderRules();
+  else await showLatest();
 }
 
 async function showStart() {
@@ -280,6 +325,7 @@ async function openDrawer(uid, trail = visibleOffers()) {
   if (!drawer.classList.contains("open")) backTo = document.activeElement;
   drawer.innerHTML = '<div class="sheet-head"></div><div class="sheet-body"><div class="skeleton tall"></div><div class="skeleton"></div></div>';
   drawer.classList.add("open");
+  state.item = null;
   drawer.setAttribute("aria-hidden", "false");
   $("#drawer-backdrop").hidden = false;
   document.documentElement.style.overflow = "hidden";       // die Seite dahinter bleibt stehen
@@ -289,7 +335,9 @@ async function openDrawer(uid, trail = visibleOffers()) {
     drawer.innerHTML = drawerHtml(it);
     drawer.scrollTop = 0;
     bindDrawer(it);
-    $("#drawer-close").focus({ preventScroll: true });
+    state.item = it;
+    chatPlace();
+    if (!document.activeElement?.closest("#chat")) $("#drawer-close").focus({ preventScroll: true });
   } catch (e) {
     if (state.open !== uid) return;
     drawer.innerHTML = `<div class="sheet-head"><span></span>${closeButton}</div><div class="sheet-body"><div class="empty"><h3>Konnte nicht laden</h3>${esc(e.message)}</div></div>`;
@@ -303,8 +351,9 @@ function closeDrawer() {
   $("#drawer").setAttribute("aria-hidden", "true");
   $("#drawer-backdrop").hidden = true;
   document.documentElement.style.overflow = "";
-  if (backTo?.isConnected) backTo.focus({ preventScroll: true });
+  if (backTo?.isConnected && !document.activeElement?.closest("#chat")) backTo.focus({ preventScroll: true });
   backTo = null;
+  chatPlace();
 }
 
 function sparkline(history) {
@@ -324,22 +373,22 @@ function verdictOf(qc) {
 
 function checkPanel(it) {
   const qc = it.quickcheck;
-  if (!qc) return `<section class="panel"><h3>Rechnung</h3><p class="desc">Ohne Preis und Wohnfläche nicht berechenbar.</p></section>`;
+  if (!qc) return `<section class="panel check"><h3>Rechnung</h3><p class="desc">Ohne Preis und Wohnfläche nicht berechenbar.</p></section>`;
   const p = qc.params || {}, c = coverOf(it, nearFrom());
   const de = (v) => String(v).replace(".", ","), share = (v) => `${de(+(v * 100).toFixed(2))} %`, month = (v) => `${fmtEur(v)} / Mon.`;
-  const kind = qc.rent_basis_kind === "ist" ? "Kaltmiete laut Inserat" : qc.rent_estimated_from_neighbour ? "Kaltmiete, geschätzt" : "Kaltmiete laut Mietspiegel";
+  const kind = qc.rent_own ? "Kaltmiete, selbst eingetragen" : qc.rent_basis_kind === "ist" ? "Kaltmiete laut Inserat" : qc.rent_estimated_from_neighbour ? "Kaltmiete, geschätzt" : "Kaltmiete laut Mietspiegel";
   const max = Math.max(qc.rent_net || 0, qc.cost_month || 0) || 1;
   const mentioned = (qc.warnings || []).map(keyword);
   const over = qc.rent_actual && qc.rent_market ? Math.round((qc.rent_actual / qc.rent_market - 1) * 100) : null;
   const bar = (label, v, cls) => `<div class="compare ${cls}"><span>${label}</span><b>${month(v)}</b><i><i style="width:${Math.max(1, Math.round((v / max) * 100))}%"></i></i></div>`;
   const notes = [
-    qc.rent_market ? `Vergleichsmiete ${fmtNum(qc.rent_market_sqm)} €/m² = ${fmtEur(qc.rent_market)} im Monat (${qc.rent_source_url ? `<a href="${esc(qc.rent_source_url)}" target="_blank" rel="noopener">${esc(qc.rent_source)}</a>` : esc(qc.rent_source || "")}, Baujahr ${qc.rent_year}${qc.rent_year_assumed ? " angenommen, steht nicht im Inserat" : ""}).` : "Für diesen Ort liegt keine Vergleichsmiete vor.",
+    qc.rent_market ? `Vergleichsmiete ${fmtNum(qc.rent_market_sqm)} €/m² = ${fmtEur(qc.rent_market)} im Monat (${qc.rent_source_url ? `<a href="${esc(qc.rent_source_url)}" target="_blank" rel="noopener">${esc(qc.rent_source)}</a>` : esc(qc.rent_source || "")}, Baujahr ${qc.rent_year}${qc.rent_year_assumed ? " angenommen, steht nicht im Inserat" : it.own_values?.year_built ? ", selbst eingetragen" : ""}).` : "Für diesen Ort liegt keine Vergleichsmiete vor.",
     over == null ? "" : `Die Miete liegt ${Math.abs(over)} % ${over > 0 ? "über" : "unter"} dem Mietspiegel.`,
     qc.rented && qc.rent_basis_kind !== "ist" ? "Laut Inserat vermietet, die Miete steht aber nicht drin. Beim Anbieter erfragen." : "",
-    qc.hausgeld ? `Hausgeld laut Inserat: ${month(qc.hausgeld)}` : "",
+    qc.hausgeld ? `Hausgeld ${it.own_values?.hausgeld == null ? "laut Inserat" : "selbst eingetragen"}: ${month(qc.hausgeld)}` : "",
   ].filter(Boolean);
   return `<section class="panel check">
-    <h3>Rechnung</h3>
+    <h3>Rechnung${chatReady() ? '<button class="link" data-ask>Mit Claude prüfen</button>' : ""}</h3>
     <div class="check-top ${c.cls}">${c.percent == null ? "" : `<span class="check-num">${c.percent} %</span>`}<p>${verdictOf(qc)}</p></div>
     ${qc.rent_net != null ? bar("Miete nach Ausfallwagnis", qc.rent_net, `rent ${c.cls}`) + bar("Kosten", qc.cost_month, "") : ""}
     ${qc.rent_note ? `<p class="caution"><b>Vor dem Kauf prüfen:</b> ${esc(qc.rent_note)}.</p>` : ""}
@@ -357,7 +406,48 @@ function checkPanel(it) {
       <p class="hint">${notes.join("<br>")}</p>
       <p class="hint">Vor dem Kauf trotzdem prüfen: Zustand, Lage, Hausgeld, Rücklagen der WEG, Protokolle der Eigentümerversammlungen, Kaufnebenkosten und eure Finanzierung.</p>
     </details>
+    ${ownHtml(it)}
   </section>`;
+}
+
+// Was ihr besser wisst als das Inserat, zum Beispiel die Kaltmiete aus dem Mietvertrag. Dieselben Felder wie OWN in eigene.py
+const OWN = { rent_monthly: ["Kaltmiete", "€"], hausgeld: ["Hausgeld", "€"], year_built: ["Baujahr", ""] };
+const ownText = (own) => [...Object.entries(OWN).filter(([key]) => own[key] != null).map(([key, [label, unit]]) => `${label} ${unit ? fmtEur(own[key]) : own[key]}`), own.rented == null ? "" : own.rented ? "vermietet" : "frei"].filter(Boolean).join(", ");
+
+function ownHtml(it) {
+  const own = it.own_values || {}, text = ownText(own);
+  const field = ([key, [label, unit]]) => `<label><span>${label}</span><span class="own-input"><input name="${key}" inputmode="decimal" autocomplete="off" value="${own[key] == null ? "" : String(own[key]).replace(".", ",")}" placeholder="${it[key] == null ? "unbekannt" : esc(String(Math.round(it[key])))}">${unit ? `<em>${unit}</em>` : ""}</span></label>`;
+  return `<details class="fold own"><summary>${text ? "Eigene Werte ändern" : "Eigene Werte eintragen"}${icon("chevron")}</summary>
+      <form id="own-form" autocomplete="off">
+        <div class="own-fields">${Object.entries(OWN).map(field).join("")}
+          <label><span>Vermietet</span><select name="rented"><option value="">laut Inserat</option><option value="ja" ${own.rented === true ? "selected" : ""}>ja</option><option value="nein" ${own.rented === false ? "selected" : ""}>nein</option></select></label></div>
+        <div class="actions wrap"><button class="btn small">Übernehmen</button>${text ? '<button type="button" class="link" data-own-reset>Alle herausnehmen</button>' : ""}</div>
+      </form>
+      <p class="hint">Sie gelten statt der Angabe im Inserat, auch nach dem nächsten Suchlauf. Ein leeres Feld nimmt den Wert wieder heraus.</p></details>
+    ${text ? `<p class="hint own-now">${it.pending_values ? `<i>Wird neu gerechnet, sobald der Mac die Werte hat.</i> ` : ""}Eigene Werte: ${esc(text)}</p>` : ""}`;
+}
+
+/** Eigene Werte speichern und das Angebot mit der neuen Rechnung zeigen. */
+async function saveOwn(uid, werte) {
+  try {
+    const r = await api(`/api/listings/${encodeURIComponent(uid)}/werte`, { method: "PUT", body: JSON.stringify({ werte }) });
+    toast(r.ausstehend ? `Gespeichert. ${macState().on ? "Neu gerechnet wird in den nächsten Minuten." : "Neu gerechnet wird, sobald der Mac wieder an ist."}` : "Übernommen und neu gerechnet", 4000);
+  } catch (e) { toast(e.message, 5000); return; }
+  if (state.open === uid) openDrawer(uid, state.trail);
+  refreshStats();
+  if (state.view === "uebersicht") showStart().catch(problem); else if (VIEWS[state.view].section === "angebote") loadListings(true);
+}
+
+function readOwn(form, it) {
+  const own = it.own_values || {}, out = {};
+  for (const key of Object.keys(OWN)) {
+    const text = form[key].value.replace(/[\s.€]/g, "").replace(",", "."), x = text === "" ? null : Number(text);
+    if (Number.isNaN(x)) { form[key].focus(); toast(`${OWN[key][0]}: Bitte eine Zahl eintragen`); return null; }
+    if (x !== (own[key] ?? null)) out[key] = x;
+  }
+  const rented = { ja: true, nein: false }[form.rented.value] ?? null;
+  if (rented !== (own.rented ?? null)) out.rented = rented;
+  return out;
 }
 
 function factsPanel(it) {
@@ -402,7 +492,7 @@ function drawerHtml(it) {
   return `
   <div class="sheet-head">
     <span class="sheet-from">${esc(sourceLabel(it.source))}</span>
-    <div class="actions">${stepsHtml(it.uid)}<a class="btn small" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Zum Inserat</a>${closeButton}</div>
+    <div class="actions">${stepsHtml(it.uid)}${it.url ? `<a class="btn small" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Zum Inserat</a>` : ""}${closeButton}</div>
   </div>
   <div class="sheet-body">
     <div class="sheet-top ${imgs.length ? "" : "no-photo"}">
@@ -431,7 +521,7 @@ function drawerHtml(it) {
         <section class="panel"><h3>Notizen</h3><textarea id="notes" aria-label="Notizen" placeholder="Rückruf, Besichtigungstermin, offene Fragen">${esc(it.notes || "")}</textarea></section>
         <section class="panel" id="drawer-docs"><h3>Unterlagen</h3></section>
         ${history.length > 1 ? `<section class="panel"><h3>Preisverlauf</h3>${sparkline(history)}${history.slice().reverse().map((h) => lineHtml(fmtDate(h.seen_at), fmtEur(h.price))).join("")}</section>` : ""}
-        ${(it.also_on || []).length ? `<section class="panel"><h3>Auch inseriert</h3>${it.also_on.map((a) => lineHtml(`<a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">${esc(sourceLabel(a.source))}</a>`, fmtEur(a.price))).join("")}</section>` : ""}
+        ${(it.also_on || []).length ? `<section class="panel"><h3>Auch inseriert</h3>${it.also_on.map((a) => lineHtml(a.url ? `<a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">${esc(sourceLabel(a.source))}</a>` : esc(sourceLabel(a.source)), fmtEur(a.price))).join("")}</section>` : ""}
       </div>
     </div>
   </div>`;
@@ -441,6 +531,7 @@ function bindDrawer(it) {
   const uid = it.uid;
   $("#drawer-close").onclick = closeDrawer;
   drawerDocs(uid).catch(problem);
+  if ($("#drawer [data-ask]")) $("#drawer [data-ask]").onclick = () => openChat({ about: true });
   $$("#drawer [data-turn]").forEach((b) => (b.onclick = () => { const g = $("#gallery"); g.scrollBy({ left: b.dataset.turn * g.clientWidth, behavior: "smooth" }); }));
   $("#drawer .fold[data-fold]")?.addEventListener("toggle", (e) => remembered.set("immo_rechnung", e.target.open ? "1" : "0"));
   $("#mine").onclick = async (e) => {
@@ -455,6 +546,14 @@ function bindDrawer(it) {
   };
   inquiryPanel(it).catch(problem);
   financePanel(it).catch(problem);
+  if ($("#own-form")) {
+    $("#own-form").onsubmit = (e) => {
+      e.preventDefault();
+      const werte = readOwn(e.target, it);
+      if (werte && !Object.keys(werte).length) toast("Es hat sich nichts geändert"); else if (werte) saveOwn(uid, werte);
+    };
+    if ($("[data-own-reset]")) $("[data-own-reset]").onclick = () => saveOwn(uid, Object.fromEntries(Object.keys(it.own_values).map((key) => [key, null])));
+  }
   if ($("#btn-keep")) $("#btn-keep").onclick = async () => {
     const keep = it.status === "aussortiert";
     await api(`/api/listings/${encodeURIComponent(uid)}`, { method: "PATCH", body: JSON.stringify({ keep }) });
@@ -687,9 +786,10 @@ async function refreshStats() {
 }
 
 // --------------------------------------------------------------------- Start
+const FIELDS = { q: "#f-q", property_type: "#f-type", source: "#f-source", rented: "#f-rented", price_max: "#f-pmax", area_min: "#f-amin" };
 function resetFilters() {
   Object.assign(state.filters, NO_FILTERS);
-  for (const id of ["#f-q", "#f-type", "#f-source", "#f-rented", "#f-pmax", "#f-amin"]) $(id).value = "";
+  for (const id of Object.values(FIELDS)) $(id).value = "";
 }
 
 function bindFilters() {
@@ -742,15 +842,20 @@ async function init() {
   bindOffers($("#list"));
   bindOffers($("#start-offers"));
   bindTuner();
-  initPost({ openDrawer, closeDrawer, refreshStats, setView, setSub });
+  const openObjectPage = (uid) => { closeDrawer(); setView("unterlagen", uid); };
+  initPost({ openDrawer, closeDrawer, refreshStats, setView, setSub, showObject: openObjectPage });
+  initDossier({ openDrawer, refreshStats, setView, chatPlace, chatReady, openChat });
   initCalculator({ closeDrawer, setView });
   initStart({ showGroup, reload: () => { refreshStats(); showStart().catch(problem); } });
   if (CLOUD) $$("#set-tabs .pill").filter((b) => VIEWS[b.dataset.go].local).forEach((b) => b.remove());
   else {
-    [online, send] = await Promise.all([import("./online.js"), import("./send.js")]);
+    [online, send, claude] = await Promise.all([import("./online.js"), import("./send.js"), import("./claude.js")]);
     online.initOnline();
     send.initSend();
+    claude.initClaude({ chatChanged });
   }
+  initChat({ openDrawer, closeDrawer, setView, showInquiry, showFiltered, changed, place, showObject: openObjectPage,
+    fillCalculator: (values) => fillCalculator(values).then(() => setView("rechner")).catch(problem) });
   document.addEventListener("click", (e) => {
     const go = e.target.closest("[data-go]")?.dataset.go;
     if (go) setView(go);
@@ -779,8 +884,8 @@ async function init() {
     state.wasRunning = true;
     refreshStatus();
   });
-  setView(location.hash.slice(1));
-  window.addEventListener("hashchange", () => setView(location.hash.slice(1)));
+  goHash();
+  window.addEventListener("hashchange", goHash);
   await first;
   if (!CLOUD) { setInterval(refreshStatus, 8000); setInterval(watchLocal, 60e3); return; }
   // Online: jede Minute nachsehen, ob es etwas Neues gibt (unveränderte Dateien werden nicht erneut geladen)
@@ -797,7 +902,7 @@ async function showLatest() {
   await Promise.all([refreshStatus(), refreshStats()]);
   if (state.view === "uebersicht") await showStart();
   if (state.view === "anfragen" && !isWriting()) await loadInquiries(false);
-  if (state.view === "unterlagen") await loadDocuments();
+  if (state.view === "unterlagen" && !$("#doc-page .doc-add input:disabled")) await showDocuments();
 }
 
 // Am Mac: neue Antworten und Änderungen aus dem Online-Dashboard erscheinen von selbst
