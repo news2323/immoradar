@@ -3,7 +3,7 @@
 //   online   verschlüsselte Dateien aus dem privaten Daten-Repo auf GitHub. Entschlüsselt wird erst hier im Browser.
 // Änderungen im Online-Dashboard werden als verschlüsselte Dateien unter aktionen/ abgelegt; der Mac führt sie aus
 // (jede Minute, solange er an ist). Bis dahin zeigt das Dashboard sie schon als „ausstehend“ an.
-import { esc, randomId } from "./util.js?v=b2495c9ef4";
+import { esc, randomId } from "./util.js?v=533c588947";
 
 export const CLOUD = document.documentElement.hasAttribute("data-online");
 export const MAX_FILE = 60 * 1024 * 1024;
@@ -151,11 +151,12 @@ export function macState() {
 }
 
 function rebuild() {
-  view = JSON.parse(JSON.stringify(post()));
+  view = { entwuerfe: [], absender: { name: "", email: "" }, ...JSON.parse(JSON.stringify(post())), verworfen: new Map() };
   view.angebote = offers().listings.map((it) => ({ ...it, user_status: "neu", notes: null, ...(view.nutzer[it.uid] || {}) }));
   view.nachUid = new Map(view.angebote.map((it) => [it.uid, it]));
   const list = [...actions].map(([id, a]) => ({ id, ...a })).sort((x, y) => (x.file < y.file ? -1 : 1));
   for (const a of list) apply(a);
+  view.entwuerfe.sort((x, y) => (y.check_ratio ?? 0) - (x.check_ratio ?? 0));
 }
 
 function eachDocument(fn) {
@@ -172,6 +173,34 @@ function docsOf(uid) {          // Objekt in der Liste der Unterlagen, notfalls 
   return it;
 }
 
+const FACTS = ["uid", "dupe_key", "source", "url", "title", "price", "living_area", "municipality", "city", "image_url", "check_ratio", "check_pass", "first_seen", "portal"];
+const factsOf = (it) => Object.fromEntries(FACTS.map((k) => [k, it?.[k] ?? null]));
+
+/** Entwurf wird zur Anfrage: Der Mac trägt sie gleich genauso ein. */
+function addInquiry(a, values) {
+  const d = view.entwuerfe.find((x) => x.uid === a.uid);
+  if (!d) return;
+  view.entwuerfe = view.entwuerfe.filter((x) => x !== d);
+  view.anfragen.unshift({ ...factsOf(d), listing_status: "active", email: "", subject: a.subject, body: a.body, sent_at: a.am, sent_by: a.person, state: null, form_state: null, reply_address: "",
+    messages: [], documents: view.unterlagen.find((x) => x.uid === a.uid)?.documents || [], ...values });
+}
+
+function applyDraft(a, q) {
+  const d = view.entwuerfe.find((x) => x.uid === a.uid), mark = { changed_by: a.person, changed_at: a.am, pending: true };
+  if (a.wie === "speichern" && d) {
+    const first = d.original || { subject: d.subject, body: d.body };
+    Object.assign(d, mark, { email: a.email.trim(), subject: a.subject, body: a.body, original: a.subject === first.subject && a.body === first.body ? null : first });
+  } else if (a.wie === "verwerfen" && d) {
+    view.verworfen.set(a.uid, d);
+    view.entwuerfe = view.entwuerfe.filter((x) => x !== d);
+  } else if (a.wie === "zurueck" && view.verworfen.has(a.uid)) {
+    view.entwuerfe.push(view.verworfen.get(a.uid));
+    view.verworfen.delete(a.uid);
+  } else if (a.wie === "anlegen" && !d && !q && view.nachUid.has(a.uid)) {         // den Text schreibt der Mac
+    view.entwuerfe.push({ ...factsOf(view.nachUid.get(a.uid)), ...mark, created_by: a.person, email: "", subject: "", body: "" });
+  } else if (a.wie === "gesendet") addInquiry(a, { channel: "formular", form_state: "gesendet", auto_state: "offen", shown_state: "offen" });
+}
+
 function apply(a) {
   const q = view.anfragen.find((x) => x.uid === a.uid);
   if (a.art === "angebot") {
@@ -181,9 +210,14 @@ function apply(a) {
     q.state = a.state === "auto" ? null : a.state;
     q.shown_state = q.state || q.auto_state;
   } else if (a.art === "formular" && q) {
-    if (a.wie === "abbrechen") view.anfragen = view.anfragen.filter((x) => x !== q);
+    if (a.wie === "abbrechen") {           // zurück zu den Entwürfen
+      view.anfragen = view.anfragen.filter((x) => x !== q);
+      view.entwuerfe.push({ ...factsOf(q), email: q.email, subject: q.subject, body: q.body, hint: "", changed_by: a.person, changed_at: a.am, pending: true });
+    }
     else if (a.wie === "gesendet") { Object.assign(q, { form_state: "gesendet", form_note: null, auto_state: "offen" }); q.shown_state = q.state || q.auto_state; }
-  } else if (a.art === "gelesen" && q) {
+  } else if (a.art === "entwurf") applyDraft(a, q);
+  else if (a.art === "senden") addInquiry(a, { channel: "mail", email: a.email.trim(), pending: true, auto_state: "unterwegs", shown_state: "unterwegs" });
+  else if (a.art === "gelesen" && q) {
     q.messages.forEach((m) => { if (!m.seen_by.includes(a.person)) m.seen_by.push(a.person); });
   } else if (a.art === "antwort" && q) {
     q.messages.push({ message_id: `aktion:${a.id}`, kind: "eigene", pending: true, body: a.text, subject: "", sender: "", received_at: a.am, written_by: a.person, seen_by: [], attachments: [], links: [], skipped: [] });
@@ -340,10 +374,12 @@ async function cloudApi(path, opts = {}) {
   }
   if (parts[0] === "inquiries") {
     if (parts.length === 1) {
-      return { items: view.anfragen.map((q) => ({ ...q, unseen: unseenOf(q) })), auto: view.auto, signatur: view.signatur, arten: view.arten, ich: session.name, fehler: view.fehler };
+      return { items: view.anfragen.map((q) => ({ ...q, unseen: unseenOf(q) })), entwuerfe: view.entwuerfe, absender: view.absender, signatur: view.signatur, arten: view.arten, ich: session.name, fehler: view.fehler };
     }
     if (last === "check") return act({ art: "pruefen" });
     if (last === "formular") return act({ art: "formular", uid: parts[1], wie: body.wie });
+    if (last === "draft") return act({ ...body, art: "entwurf", uid: parts[1] });
+    if (last === "send") { const { id, ...mail } = body; return act({ ...mail, art: "senden", uid: parts[1] }, id); }
     if (last === "reply") return act({ art: "antwort", uid: parts[1], text: body.text }, body.id);
     if (body.state) return act({ art: "anfrage", uid: parts[1], state: body.state });
     if (body.seen) return act({ art: "gelesen", uid: parts[1] });

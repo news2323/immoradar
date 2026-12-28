@@ -45,6 +45,7 @@ const PATHS = {
   open: '<path d="M13.5 4.5h6v6M19.2 4.8 11 13M18 13.8v3.7a2 2 0 0 1-2 2H6.5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h3.7"/>',
   folder: '<path d="M3 7.5A2 2 0 0 1 5 5.5h4l2 2h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
 };
+export const lineHtml = (k, v, strong = false) => `<div class="line ${strong ? "strong" : ""}"><span>${k}</span><b>${v}</b></div>`;
 export const icon = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true">${PATHS[name]}</svg>`;
 export const chevron = `<span class="chev">${icon("chevron")}</span>`;
 

@@ -1,6 +1,6 @@
-// E-Mails und Unterlagen: Seiten „Anfragen“ und „Unterlagen“, Dateiansicht, Unterlagen im Angebot.
-import { $, $$, esc, fmtEur, fmtNum, fmtDay, fmtSize, fmtWhen, ago, count, icon, setHtml, toast, randomId, wakeHelper, offState, names, chevron } from "./util.js?v=b2495c9ef4";
-import { CLOUD, api, macState, uploadFile, fileUrl } from "./cloud.js?v=b2495c9ef4";
+// E-Mails und Unterlagen: Seiten „Anfragen“ (Entwürfe und Gesendetes) und „Unterlagen“, Dateiansicht, beides auch im Angebot.
+import { $, $$, esc, fmtEur, fmtNum, fmtDay, fmtSize, fmtWhen, ago, count, icon, isNew, setHtml, toast, randomId, wakeHelper, offState } from "./util.js?v=533c588947";
+import { CLOUD, api, macState, uploadFile, fileUrl } from "./cloud.js?v=533c588947";
 
 let app = {};           // Funktionen aus app.js: openDrawer, closeDrawer, refreshStats, setView, setSub
 const later = () => (CLOUD ? (macState().on ? "Wird in den nächsten Minuten übernommen" : "Wird übernommen, sobald der Mac wieder an ist") : "Gespeichert");
@@ -126,54 +126,77 @@ export function bindDocs(root, reload) {
 
 // ------------------------------------------------------------------ Seite „Anfragen“
 export const INQ = { beantwortet: ["Beantwortet", "ok"], offen: ["Ohne Antwort", "warn"], unzustellbar: ["Nicht zustellbar", "err"], erledigt: ["Erledigt", "idle"],
-  braucht_dich: ["Zu erledigen", "warn"], fehler: ["Nicht gesendet", "err"], unterwegs: ["Wird gesendet", "busy"], wartet: ["Wartet auf Versand", "busy"] };
+  braucht_dich: ["Zu erledigen", "warn"], fehler: ["Nicht gesendet", "err"], unterwegs: ["Wird gesendet", "busy"], wartet: ["Wird ausgefüllt", "busy"] };
 const CHOICES = ["beantwortet", "offen", "erledigt"];           // das darf man selbst einstellen
-export const isSent = (it) => it.channel !== "formular" || it.form_state === "gesendet";
+/** Ist raus. Was erst halb fertig ist (offenes Formular, unterbrochene Mail), steht noch bei den Entwürfen. */
+export const isSent = (it) => !it.form_state || it.form_state === "gesendet";
+const fits = (it, filter) => (filter === "entwuerfe" ? !isSent(it) : isSent(it) && (filter === "gesendet" || it.shown_state === filter));
 const MSG_KIND = { antwort: "Antwort", automatisch: "Automatische Antwort", unzustellbar: "Nicht zustellbar", eigene: "Eure Mail" };
-const inq = { items: [], filter: "alle", open: null, tab: "mails", drafts: new Map(), ids: new Map(), hidden: [] };
+// replies und edits: was jemand tippt und noch nicht gesendet oder gespeichert hat
+const inq = { items: [], entwuerfe: [], filter: "", open: null, tab: "mails", replies: new Map(), edits: new Map(), ids: new Map(), hidden: [] };
 try { inq.hidden = JSON.parse(localStorage.getItem("immo_fehler_weg") || "[]"); } catch (_) { /* egal */ }
 export const openErrors = (errors) => (errors || []).filter((f) => !inq.hidden.includes(f.id));
+const wide = () => matchMedia("(min-width: 1001px)").matches;      // Liste und Inhalt nebeneinander
 
-export async function loadInquiries() {
+let shown = "";
+/** Holt den neuesten Stand. Rückgabe: Hat sich etwas geändert? */
+async function fetchInquiries() {
+  const r = await api("/api/inquiries"), now = JSON.stringify([r.items, r.entwuerfe, r.fehler, r.helfer?.verbunden]), changed = now !== shown;
+  Object.assign(inq, r);
+  kinds = r.arten;
+  shown = now;
+  for (const uid of inq.edits.keys()) if (!r.entwuerfe.some((d) => d.uid === uid)) inq.edits.delete(uid);      // inzwischen gesendet oder verworfen
+  return changed;
+}
+
+/** always=false: nur neu zeichnen, wenn es etwas Neues gibt. */
+export async function loadInquiries(always = true) {
   try {
-    Object.assign(inq, await api("/api/inquiries"));
-    kinds = inq.arten;
-    renderInquiries();
+    if ((await fetchInquiries()) || always) renderInquiries();
     watchHelper();
   } catch (e) { $("#post").className = "post none"; $("#inq-list").innerHTML = `<div class="empty"><h3>Konnte nicht laden</h3>${esc(e.message)}</div>`; throw e; }
 }
 
-/** Solange der Helfer arbeitet, den Stand alle paar Sekunden zeigen. */
+/** Solange ein Formular in Chrome offen ist, den Stand alle paar Sekunden zeigen. */
 let watching;
 function watchHelper() {
   clearTimeout(watching);
-  if (CLOUD || !inq.items.some((i) => i.shown_state === "unterwegs" || (i.shown_state === "wartet" && i.form_by !== "automatisch"))) return;
-  watching = setTimeout(() => { if ($("#view-anfragen").hidden) return; if (isWriting()) watchHelper(); else loadInquiries().then(app.refreshStats).catch(() => {}); }, 2500);
+  if (CLOUD || !inq.items.some((i) => ["wartet", "laeuft", "braucht_dich", "sendet"].includes(i.form_state))) return;
+  watching = setTimeout(() => {
+    if ($("#view-anfragen").hidden) return;
+    if (document.hidden || isWriting()) watchHelper(); else loadInquiries(false).then(app.refreshStats).catch(() => {});
+  }, 2500);
 }
 
-/** „2 von 5 Anbietern haben geantwortet.“ */
-export function inquirySummary(items) {
-  const sent = items.filter(isSent), n = sent.length, k = sent.filter((i) => i.messages.some((m) => m.kind === "antwort")).length;
-  if (!n) return items.length ? `${items.length === 1 ? "Eine Anfrage ist" : `${items.length} Anfragen sind`} noch nicht raus.` : "Noch niemand angeschrieben.";
-  if (n === 1) return k ? "Der Anbieter hat geantwortet." : "Ein Anbieter ist angeschrieben.";
-  return k ? `${k} von ${n} Anbietern ${k === 1 ? "hat" : "haben"} geantwortet.` : `${n} Anbieter sind angeschrieben.`;
+/** „3 Entwürfe liegen bereit. 2 von 5 Anbietern haben geantwortet.“ */
+export function inquirySummary({ items, entwuerfe }) {
+  const ready = entwuerfe.length + items.filter((i) => !isSent(i)).length, sent = items.filter((i) => isSent(i) && !i.pending);
+  const n = sent.length, k = sent.filter((i) => i.messages.some((m) => m.kind === "antwort")).length;
+  const replies = !n ? (ready ? "" : "Noch niemand angeschrieben.") : n === 1 ? (k ? "Der Anbieter hat geantwortet." : "Ein Anbieter ist angeschrieben.")
+    : k ? `${k} von ${n} Anbietern ${k === 1 ? "hat" : "haben"} geantwortet.` : `${n} Anbieter sind angeschrieben.`;
+  return [ready ? `${count(ready, "Entwurf liegt", "Entwürfe liegen")} bereit.` : "", replies].filter(Boolean).join(" ");
 }
 
 export const lastOf = (it) => it.messages[it.messages.length - 1]?.received_at || it.sent_at;
-const emptyDraft = () => `Guten Tag,\n\n\n\n${inq.signatur}`;
+const emptyReply = () => `Guten Tag,\n\n\n\n${inq.signatur}`;
 const toText = (it) => (it.channel === "formular" ? `über das Kontaktformular${it.portal ? ` von ${it.portal}` : ""}` : `an ${it.email}`);
-const draftOf = (uid) => inq.drafts.get(uid) ?? emptyDraft();
-export const isWriting = () => [...inq.drafts].some(([uid, text]) => uid === inq.open && text !== emptyDraft()) && document.activeElement?.id === "reply-text";
+const replyOf = (uid) => inq.replies.get(uid) ?? emptyReply();
+const sendLater = () => (macState().on ? "Wird in den nächsten Minuten gesendet" : "Wird gesendet, sobald der Mac wieder an ist");
+/** Tippt hier gerade jemand? Dann wird nichts neu gezeichnet. */
+export function isWriting() {
+  const el = document.activeElement;
+  return el?.id === "reply-text" ? replyOf(inq.open) !== emptyReply() : !!el?.matches("#inq-detail .draft :is(input, textarea), #inq-detail .mail-form input");
+}
 
 function mailHtml(m, it) {
   const out = m.kind === "eigene" || m.first;
   const docs = it.documents.filter((d) => d.message_id && d.message_id === m.message_id);
   const rest = m.kind === "eigene" ? m.attachments || [] : [];
-  const who = m.first ? toText(it) : out ? (m.written_by ? `geschrieben von ${m.written_by}` : `an ${it.email}`) : m.sender;
+  const who = m.first ? toText(it) + (isSent(it) && it.sent_by ? `, ${it.pending ? "" : "gesendet "}von ${it.sent_by}` : "") : out ? (m.written_by ? `geschrieben von ${m.written_by}` : `an ${it.email}`) : m.sender;
   const others = inq.items.filter((x) => x.uid !== it.uid);
   return `<article class="mail ${out ? "out" : ""}">
     <header><span><b>${m.first ? "Anfrage" : MSG_KIND[m.kind]}</b><span class="row-sub">${esc(who)}</span></span>
-      <time>${m.pending ? `<i>${macState().on ? "wird gleich gesendet" : "wird gesendet, sobald der Mac an ist"}</i>` : m.first && !isSent(it) ? (it.form_state === "unklar" ? "nicht bestätigt" : "noch nicht gesendet") : fmtWhen(m.received_at)}</time></header>
+      <time>${m.pending || (m.first && it.pending) ? `<i>${macState().on ? "wird gleich gesendet" : "wird gesendet, sobald der Mac an ist"}</i>` : m.first && !isSent(it) ? (it.form_state === "unklar" ? "nicht bestätigt" : "noch nicht gesendet") : fmtWhen(m.received_at)}</time></header>
     ${m.subject ? `<div class="mail-subject">${esc(m.subject)}</div>` : ""}
     <div class="desc">${esc(m.body || "")}</div>
     ${docs.length || rest.length ? `<div class="mail-files">${docs.map((d) => `<span data-doc="${esc(d.id)}"><button class="file-chip" data-doc-act="open">${docIcon(d.name)}<span>${esc(d.name)}</span></button></span>`).join("")}${rest.map((n) => `<span class="file-chip">${docIcon(n)}<span>${esc(n)}</span></span>`).join("")}</div>` : ""}
@@ -196,42 +219,44 @@ function rowHtml(it) {
   </button>`;
 }
 
-/** Formular-Anfrage, die noch nicht sicher raus ist: was los ist und was man tun kann. */
+/** Angefangen, aber noch nicht sicher raus: was los ist und was man tun kann. */
 function askHtml(it) {
-  if (isSent(it) || it.state) return "";
-  const s = it.form_state, helper = !CLOUD && inq.helfer?.verbunden, button = (how, label, main) => `<button class="btn ${main ? "btn-primary" : ""}" data-form="${how}">${label}</button>`;
-  const listing = `<a class="btn" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Zum Inserat</a>`, back = button("abbrechen", "Zurückziehen");
-  const again = helper ? button("nochmal", s === "fehler" ? "Nochmal versuchen" : it.form_mode === "senden" ? "Öffnen und senden" : "Formular öffnen", true) : `${listing}<button class="btn" data-copy-text>Text kopieren</button>`;
+  if (isSent(it)) return "";
+  const mail = it.channel === "mail", helper = !CLOUD && inq.helfer?.verbunden, button = (how, label, main) => `<button class="btn ${main ? "btn-primary" : ""}" data-form="${how}">${label}</button>`;
+  const gone = !!offState(it.listing_status);         // dann gibt es auch keinen Entwurf mehr
+  const back = button("abbrechen", gone ? "Entfernen" : "Zurück zu den Entwürfen"), done = button("gesendet", "Habe ich gesendet");
+  const again = (label) => (helper ? button("nochmal", label, true) : copyLink(it));
   const [title, text, buttons] = {
-    wartet: ["Wartet auf den Versand.", it.form_by === "automatisch" ? "Der Helfer schickt die Anfragen nacheinander ab, solange Chrome auf dem Mac offen ist." : helper || CLOUD ? "Der Helfer in Chrome öffnet gleich das Inserat." : "Der Helfer meldet sich gerade nicht. Ist Chrome offen?", back],
-    laeuft: ["Das Formular wird ausgefüllt.", "Der Helfer arbeitet gerade in Chrome.", ""],
-    sendet: ["Die Anfrage wird gesendet.", "Der Helfer wartet auf die Bestätigung des Portals.", ""],
-    unklar: ["Ist die Anfrage angekommen?", `${it.form_note || ""} Sieh beim Portal oder in deinem Postfach nach, ob eine Bestätigung da ist.`, button("gesendet", "Ja, ist raus", true) + (helper ? button("nochmal", "Nein, nochmal senden") : listing) + back],
-    braucht_dich: CLOUD ? ["Hier geht es von Hand weiter.", `Am Mac steht: „${it.form_note || ""}“ Du kannst die Anfrage auch selbst im Inserat stellen und hier abhaken.`, again + button("gesendet", "Ist gesendet") + back]
-      : ["Hier bist du dran.", it.form_note || "", again + button("gesendet", "Ist gesendet") + back],
-    fehler: ["Die Anfrage ging nicht raus.", it.form_note || "", again + button("gesendet", "Habe ich selbst gesendet") + back],
-  }[s] || ["", "", ""];
-  return title ? `<div class="ask"><h3>${title.replace(/\.$/, "")}</h3><p>${esc(text)}</p>${buttons ? `<div class="actions wrap">${buttons}</div>` : ""}</div>` : "";
+    wartet: ["Das Formular wird geöffnet", helper || CLOUD ? "Der Helfer öffnet gleich das Inserat in Chrome und füllt das Formular aus." : "Der Helfer meldet sich gerade nicht. Ist Chrome offen?", back],
+    laeuft: ["Das Formular wird ausgefüllt", "Der Helfer arbeitet gerade in Chrome.", ""],
+    sendet: ["Die Anfrage wird gesendet", "Der Helfer wartet auf die Bestätigung des Portals.", ""],
+    unklar: [mail ? "Ist die E-Mail raus?" : "Ist die Anfrage angekommen?", `${it.form_note || ""}${mail ? "" : " Sieh beim Portal oder in deinem Postfach nach, ob eine Bestätigung da ist."}`, button("gesendet", "Ja, ist raus", true) + button("abbrechen", gone ? "Nein, entfernen" : "Nein, zurück zu den Entwürfen")],
+    braucht_dich: CLOUD ? ["Das Formular ist am Mac offen", `Dort steht: „${it.form_note || ""}“ Du kannst die Anfrage auch selbst im Inserat stellen und hier abhaken.`, copyLink(it) + done + back]
+      : ["Jetzt bist du dran", it.form_note || "", done + (helper ? button("nochmal", "Formular noch einmal öffnen") : copyLink(it, false)) + back],
+    fehler: ["Das hat nicht geklappt", it.form_note || "", again("Nochmal versuchen") + done + back],
+  }[it.form_state] || ["", "", ""];
+  return title ? `<div class="ask"><h3>${title}</h3><p>${esc(text)}</p>${buttons ? `<div class="actions wrap">${buttons}</div>` : ""}</div>` : "";
 }
 
-const composerHtml = (it) => (it.reply_address ? `<div class="composer"><label for="reply-text">Antwort an <b>${esc(it.reply_address)}</b></label>
-      <textarea id="reply-text" rows="9">${esc(draftOf(it.uid))}</textarea>
+const composerHtml = (it) => (it.pending || !isSent(it) ? "" : it.reply_address ? `<div class="composer"><label for="reply-text">Antwort an <b>${esc(it.reply_address)}</b></label>
+      <textarea id="reply-text" rows="9">${esc(replyOf(it.uid))}</textarea>
       <div class="actions"><span class="hint">Geht genau so raus, im Namen von ${esc(inq.signatur.split("\n")[1] || "")} und im selben E-Mail-Verlauf.</span><button class="btn btn-primary" id="reply-send">Antwort senden</button></div></div>`
-  : isSent(it) ? '<p class="hint after">Sobald der Anbieter per E-Mail antwortet, steht das hier und ihr könnt zurückschreiben.</p>' : "");
+  : '<p class="hint after">Sobald der Anbieter per E-Mail antwortet, steht das hier und ihr könnt zurückschreiben.</p>');
 
 function stateSelect(it) {
-  if (!isSent(it) && !it.state) return `<span class="status ${INQ[it.shown_state][1]}">${INQ[it.shown_state][0]}</span>`;
+  if (!isSent(it) || it.pending) return `<span class="status ${INQ[it.shown_state][1]}">${INQ[it.shown_state][0]}</span>`;
   const own = [...(CHOICES.includes(it.shown_state) ? [] : [it.shown_state]), ...CHOICES];
   return `<select data-state aria-label="Status der Anfrage" title="Status ändern">${[...own.map((k) => [k, INQ[k][0]]), ["auto", "Automatisch erkennen"]].map(([k, l]) => `<option value="${k}" ${it.shown_state === k ? "selected" : ""}>${l}</option>`).join("")}</select>`;
 }
 
+const headHtml = (it) => `<button class="back" data-back>${icon("chevron")}Zurück</button>
+      <h2>${esc(it.title)}</h2>
+      <p class="row-sub">${esc(factsOf(it))} · <button class="link" data-open-listing>Zum Objekt</button> · <a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Zum Inserat</a></p>`;
+
 function detailHtml(it) {
   const mails = [{ first: true, kind: "eigene", received_at: it.sent_at, subject: it.subject, body: it.body }, ...it.messages];
   const tab = (key, label, n) => `<button class="seg ${inq.tab === key ? "on" : ""}" role="tab" aria-selected="${inq.tab === key}" data-tab="${key}">${label}<small>${n}</small></button>`;
-  return `<div class="inq-head">
-      <button class="back" data-back>${icon("chevron")}Alle Anfragen</button>
-      <h2>${esc(it.title)}</h2>
-      <p class="row-sub">${esc(factsOf(it))} · <button class="link" data-open-listing>Zum Objekt</button> · <a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Zum Inserat</a></p>
+  return `<div class="inq-head">${headHtml(it)}
       <div class="inq-tools">
         <div class="segments" role="tablist">${tab("mails", "E-Mails", mails.length)}${tab("docs", "Unterlagen", useful(it.documents).length)}</div>
         ${stateSelect(it)}
@@ -240,50 +265,176 @@ function detailHtml(it) {
     ${inq.tab === "docs" ? docsHtml(it.uid, it.documents) : `${askHtml(it)}<div class="mails">${mails.map((m) => mailHtml(m, it)).join("")}</div>${composerHtml(it)}`}`;
 }
 
-/** Nur am Mac: Wohnungen, die sich rechnen und noch nicht angefragt sind. Ein Klick zeigt Text und Empfänger. */
-function readyHtml() {
-  const rows = inq.bereit || [], way = (r) => (r.email ? `per E-Mail an ${r.email}` : r.weg === "aus" ? "keine E-Mail-Adresse bekannt" : `über das Kontaktformular von ${names.sources[r.source] || r.source}`);
-  if (!rows.length) return "";
-  const forms = rows.filter((r) => !r.email && r.weg !== "aus");
-  const need = [...(forms.length && !inq.helfer?.eingerichtet ? ["der Helfer in Chrome"] : []), ...new Set(forms.flatMap((r) => r.fehlt))];
-  return `<div class="box ready"><div class="box-head"><h2>Bereit zum Anfragen</h2><button class="more" data-go="versand">${inq.auto ? "Automatisch: an" : "Automatisch: aus"}</button></div>
-    <p class="box-text">${count(rows.length, "Wohnung rechnet", "Wohnungen rechnen")} sich und ${rows.length === 1 ? "ist" : "sind"} noch nicht angefragt.${inq.auto ? " Das passiert nach der nächsten täglichen Suche." : ""}${need.length ? ` Für die Kontaktformulare fehlt noch: ${esc(need.join(", "))}. <button class="link" data-go="versand">Einrichten</button>` : ""}</p>
-    ${rows.map((r) => `<button class="row" data-ready="${esc(r.uid)}"><span class="row-main"><span class="row-title">${esc(r.title)}</span><span class="row-sub wrap">${esc([r.city, r.price && fmtEur(r.price), way(r)].filter(Boolean).join(" · "))}</span></span><span class="row-side link">Anfrage ansehen</span>${chevron}</button>`).join("")}</div>`;
+// ------------------------------------------------------------------ Entwürfe
+const openDraft = () => inq.entwuerfe.find((d) => d.uid === inq.open);
+/** Was gerade im Entwurf steht, auch wenn es noch nicht gespeichert ist. basis: der Stand, auf dem das aufbaut. */
+const typedOf = (d) => inq.edits.get(d.uid) || { email: d.email, subject: d.subject, body: d.body, basis: d.changed_at };
+/** Der andere hat den Entwurf geändert, während hier noch etwas Ungespeichertes steht. */
+const clashes = (d) => inq.edits.has(d.uid) && !!d.changed_by && d.changed_by !== inq.ich && typedOf(d).basis !== d.changed_at;
+const copyLink = (it, main = true) => `<a class="btn ${main ? "btn-primary" : ""}" data-copy-text href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Text kopieren und Inserat öffnen</a>`;
+
+function draftRow(d) {
+  const covers = d.check_ratio && Math[d.check_pass ? "round" : "floor"](d.check_ratio * 100);
+  const note = inq.edits.has(d.uid) ? "nicht gespeichert" : d.pending ? "wird übernommen" : d.original ? `geändert von ${d.changed_by}` : "";
+  return `<button class="inq-row ${d.uid === inq.open ? "on" : ""}" data-uid="${esc(d.uid)}">
+    <span class="inq-top"><span class="inq-title">${esc(d.title)}</span>${isNew(d) ? '<span class="tag new">Neu</span>' : ""}${covers ? `<small class="${d.check_pass ? "pass" : ""}" title="So viel der Kosten deckt die Miete">${covers} %</small>` : ""}</span>
+    <span class="row-sub">${esc(factsOf(d))}</span>
+    <span class="row-sub">${d.body ? `${note ? `${esc(note)} · ` : ""}${esc(d.email ? `an ${d.email}` : `über das Formular${d.portal ? ` von ${d.portal}` : ""}`)}` : "wird vorbereitet"}</span>
+  </button>`;
 }
 
-const HOW = [["Anschreiben", "ImmoRadar bittet die Anbieter der passenden Wohnungen um alle Unterlagen, per E-Mail oder über das Kontaktformular."],
-  ["Antworten", "Antworten erscheinen hier von selbst. Ihr könnt beide direkt zurückschreiben."],
-  ["Unterlagen", "PDFs werden nach Art sortiert, auf dem Mac gespeichert und sind für euch beide online sichtbar."]];
+/** Entwurf wie in einem Mailprogramm. Raus geht er nur mit „Senden“, genau so, wie er dasteht. */
+function draftHtml(d) {
+  const e = typedOf(d), clash = clashes(d), helper = !CLOUD && inq.helfer?.verbunden && d.portal, by = inq.absender.name;
+  const button = (act, label, cls = "", off = false) => `<button type="button" class="btn ${cls}" data-draft="${act}" ${off ? "disabled" : ""}>${label}</button>`;
+  if (!d.body) return `<div class="inq-head">${headHtml(d)}</div><p class="draft-note">Der Mac bereitet den Text vor. ${macState().on ? "Das dauert ein paar Minuten." : "Er ist gerade aus und macht das, sobald er wieder an ist."}</p>`;
+  const main = d.email ? button("senden", "Senden", "btn-primary", clash) : (helper ? button("ausfuellen", "Formular ausfüllen", "btn-primary", clash) : copyLink(d)) + button("gesendet", "Habe ich gesendet");
+  const changed = d.changed_by && (d.original || !d.created_by) ? `Geändert von ${d.changed_by}, ${fmtWhen(d.changed_at)}.` : d.created_by ? `Angelegt von ${d.created_by}.` : "";
+  return `<div class="inq-head">${headHtml(d)}</div>
+    <div class="draft-bar">${main}${button("speichern", "Speichern", "", !inq.edits.has(d.uid) || clash)}${d.email && !CLOUD ? button("test", "Testmail an mich") : ""}${button("verwerfen", "Verwerfen", "quiet")}</div>
+    ${clash ? `<div class="ask"><h3>${esc(d.changed_by)} hat diesen Entwurf inzwischen geändert</h3><p>Was du geschrieben hast, ist noch nicht gespeichert.</p><div class="actions wrap">${button("fassung", `Fassung von ${esc(d.changed_by)} ansehen`)}${button("behalten", "Meine behalten")}</div></div>` : ""}
+    ${d.caution ? `<p class="caution"><b>Vorsicht:</b> ${esc(d.caution)}</p>` : ""}
+    ${d.email ? "" : `<div class="draft-note"><p>Im Inserat steht keine E-Mail-Adresse. ${d.portal ? `Die Anfrage geht deshalb über das Kontaktformular von ${esc(d.portal)}.` : "Die Anfrage stellst du deshalb auf der Seite des Inserats."} ${helper ? "Der Helfer füllt es in Chrome aus, auf Senden klickst du dort selbst." : `Fragt es nach deiner E-Mail-Adresse, nimm <b>${esc(inq.absender.email)}</b>, damit die Antwort hier ankommt.`} ${esc(d.hint)}</p>
+      <form class="mail-form"><input name="email" type="email" required pattern=".+@.+[.].+" placeholder="E-Mail des Anbieters, falls du sie kennst" aria-label="E-Mail des Anbieters" autocomplete="off"><button class="btn">Übernehmen</button></form></div>`}
+    <form class="draft" id="draft">
+      ${d.email ? `<label><span>An</span><input name="email" type="email" required pattern=".+@.+[.].+" autocomplete="off" value="${esc(e.email)}"></label>
+      <label><span>Betreff</span><input name="subject" required maxlength="300" autocomplete="off" value="${esc(e.subject)}"></label>` : ""}
+      <textarea name="body" required maxlength="20000" aria-label="Text der Anfrage">${esc(e.body)}</textarea>
+    </form>
+    <p class="hint after">${d.email ? `Geht genau so raus, im Namen von ${esc(by)}. Die Antwort erscheint hier im Dashboard.` : ""} ${esc(changed)}${d.original ? ' <button class="link" data-draft="original">Ursprünglicher Text</button>' : ""}</p>`;
+}
+
+/** Das Textfeld ist so hoch wie sein Text. Neuere Browser können das von selbst (field-sizing). */
+const fitText = (el) => { if (el && el.scrollHeight > el.clientHeight) el.style.height = `${el.scrollHeight + 2}px`; };
+
+function typeDraft(el) {
+  const d = openDraft(), before = inq.edits.has(d.uid), e = { ...typedOf(d), [el.name]: el.value };
+  if (["email", "subject", "body"].every((k) => e[k] === d[k])) inq.edits.delete(d.uid); else inq.edits.set(d.uid, e);
+  if (el.name === "body") fitText(el);
+  if (before === inq.edits.has(d.uid)) return;
+  $("#inq-detail [data-draft=speichern]").disabled = before;
+  renderList();
+}
+
+/** Knöpfe am Entwurf. Nur „senden“ verschickt etwas an den Anbieter, und erst nach einer Rückfrage. */
+async function draftAct(act, btn) {
+  const d = openDraft(), e = typedOf(d), changed = inq.edits.has(d.uid), key = `senden ${d.uid}`;
+  const post = (to, body) => api(`/api/inquiries/${encodeURIComponent(d.uid)}/${to}`, { method: "POST", body: JSON.stringify(body) });
+  if (act === "original") { inq.edits.set(d.uid, { ...e, ...d.original }); renderInquiries(); return; }
+  if (act === "fassung") { inq.edits.delete(d.uid); renderInquiries(); return; }
+  if (act === "behalten") { inq.edits.set(d.uid, { ...e, basis: d.changed_at }); renderInquiries(); return; }
+  if (act !== "verwerfen" && !$("#draft").reportValidity()) return;
+  if (act === "senden" && !confirm(`Anfrage jetzt an ${e.email.trim()} senden?`)) return;
+  if (act === "gesendet" && !confirm("Hast du die Anfrage im Formular schon abgeschickt? Dann steht sie ab jetzt unter „Gesendet“.")) return;
+  if (act === "verwerfen" && changed && !confirm("Entwurf verwerfen? Was du daran geändert hast, geht verloren.")) return;
+  const uids = shownUids(), at = uids.indexOf(d.uid), label = btn.textContent;
+  btn.disabled = true;
+  try {
+    if (act === "test") {
+      btn.textContent = "Wird gesendet …";
+      const r = await post("test", e);
+      toast(`Testmail an ${r.email} gesendet`);
+      btn.disabled = false; btn.textContent = label;
+      return;
+    }
+    if (act === "speichern") {
+      await post("draft", { wie: "speichern", ...e });
+      toast(CLOUD ? later() : "Entwurf gespeichert");
+    } else if (act === "ausfuellen") {
+      if (changed) await post("draft", { wie: "speichern", ...e });
+      await post("fill");
+      wakeHelper(inq.helfer.kennung);
+      toast("Der Helfer öffnet das Inserat in Chrome", 4000);
+    } else if (act === "senden") {
+      btn.textContent = "Wird gesendet …";
+      if (!inq.ids.has(key)) inq.ids.set(key, randomId());        // dieselbe Kennung bei einem zweiten Versuch
+      const r = await post("send", { ...e, id: inq.ids.get(key) });
+      inq.ids.delete(key);
+      toast(CLOUD ? sendLater() : `Gesendet an ${r.email || e.email.trim()}`, 4000);
+    } else {
+      await post("draft", { wie: act, ...e });
+      if (act === "gesendet") toast(CLOUD ? later() : "Steht jetzt unter „Gesendet“");
+      else toast("Entwurf verworfen", 6000, { label: "Rückgängig", run: () => post("draft", { wie: "zurueck" }).then(() => loadInquiries(), (x) => toast(x.message)) });
+    }
+    inq.edits.delete(d.uid);
+    if (["senden", "gesendet", "verwerfen"].includes(act)) inq.open = wide() ? uids[at + 1] || uids[at - 1] || null : null;       // gleich der nächste
+  } catch (x) {
+    if (!CLOUD) inq.ids.delete(key);
+    toast(x.message, 6000);
+  }
+  await loadInquiries();
+  app.refreshStats();
+}
+
+/** Adresse von Hand eingetragen: Ab dann geht die Anfrage per E-Mail raus. */
+async function addAddress(form) {
+  const d = openDraft();
+  try {
+    await api(`/api/inquiries/${encodeURIComponent(d.uid)}/draft`, { method: "POST", body: JSON.stringify({ wie: "speichern", ...typedOf(d), email: form.email.value }) });
+    inq.edits.delete(d.uid);
+    document.activeElement?.blur();
+    toast(CLOUD ? later() : "Adresse übernommen. Es ist noch nichts gesendet.", 4000);
+  } catch (e) { toast(e.message, 6000); }
+  loadInquiries();
+}
+
+/** Text in die Zwischenablage. Ohne Umweg über ein Versprechen, damit es fertig ist, bevor sich der neue Tab öffnet. */
+function copyText(text) {
+  const box = Object.assign(document.createElement("textarea"), { value: text });
+  box.style.cssText = "position:fixed;opacity:0";
+  document.body.append(box);
+  box.select();
+  const ok = document.execCommand("copy");
+  box.remove();
+  toast(ok ? "Text kopiert. Füg ihn im Formular ein." : "Kopieren ging nicht. Bitte markier den Text von Hand.", 5000);
+}
+
+// ------------------------------------------------------------------ Liste und Inhalt
+const HOW = [["Entwurf", "Für jede Wohnung, bei der die Rechnung aufgeht, liegt hier von selbst eine fertige Anfrage."],
+  ["Senden", "Ihr lest sie, ändert sie bei Bedarf und schickt sie selbst ab. Von allein geht nichts raus."],
+  ["Antworten", "Antworten und PDFs erscheinen hier von selbst. Ihr könnt beide direkt zurückschreiben."]];
+
+const listed = () => inq.items.filter((i) => fits(i, inq.filter)).sort((a, b) => (lastOf(a) < lastOf(b) ? 1 : -1));
+const draftsShown = () => (inq.filter === "entwuerfe" ? inq.entwuerfe : []);
+const shownUids = () => [...listed(), ...draftsShown()].map((x) => x.uid);
+
+function renderList() {
+  const rows = listed().map(rowHtml).join("") + draftsShown().map(draftRow).join("");
+  $("#inq-list").innerHTML = rows || (inq.filter === "entwuerfe" ? '<div class="empty"><h3>Keine Entwürfe</h3>Sobald sich eine neue Wohnung rechnet, liegt ihre Anfrage hier bereit.</div>'
+    : inq.items.some(isSent) ? '<div class="empty"><h3>Nichts in dieser Auswahl</h3></div>' : inq.entwuerfe.length || inq.items.length ? '<div class="empty"><h3>Noch nichts gesendet</h3>Die Entwürfe schickt ihr selbst ab, wenn sie passen.</div>'
+    : `<div class="how"><h2>So läuft es ab</h2><ol>${HOW.map(([title, text]) => `<li><b>${title}</b><span>${text}</span></li>`).join("")}</ol></div>`);
+}
 
 function renderInquiries() {
-  const n = (f) => inq.items.filter((i) => f === "alle" || i.shown_state === f).length;
-  const filters = [["alle", "Alle"], ...Object.entries(INQ).map(([k, v]) => [k, v[0]])].filter(([k]) => k === "alle" || k === inq.filter || n(k));
-  $("#inq-filter").hidden = !inq.items.length;
-  setHtml($("#inq-filter"), filters.map(([k, l]) => `<button class="pill ${inq.filter === k ? "on" : ""}" data-filter="${k}" aria-pressed="${inq.filter === k}">${l}<small>${n(k)}</small></button>`).join(""));
-  app.setSub("anfragen", inquirySummary(inq.items));
+  const n = (f) => inq.items.filter((i) => fits(i, f)).length, ready = n("entwuerfe") + inq.entwuerfe.length;
+  if (!inq.filter) {         // zuerst das, was gerade ansteht, oder worauf jemand geklickt hat
+    const it = inq.items.find((i) => i.uid === inq.open);
+    inq.filter = it ? (isSent(it) ? "gesendet" : "entwuerfe") : openDraft() || (ready && !inq.items.some((i) => i.unseen)) ? "entwuerfe" : "gesendet";
+  }
+  const pills = [["entwuerfe", "Entwürfe", ready], ["gesendet", "Gesendet", n("gesendet")], ...["beantwortet", "offen", "unzustellbar", "erledigt"].map((k) => [k, INQ[k][0], n(k)]).filter(([k, , x]) => x || k === inq.filter)];
+  $("#inq-filter").hidden = !ready && !inq.items.length;
+  setHtml($("#inq-filter"), pills.map(([k, l, x]) => `<button class="pill ${inq.filter === k ? "on" : ""}" data-filter="${k}" aria-pressed="${inq.filter === k}">${l}<small>${x}</small></button>`).join(""));
+  app.setSub("anfragen", inquirySummary(inq));
   setHtml($("#inq-errors"), openErrors(inq.fehler).map((f) => `<div class="notice err"><span><b>Nicht ausgeführt${f.person ? ` (${esc(f.person)}, ${ago(f.at)})` : ""}:</b> ${esc(f.note)}${f.title ? ` – ${esc(f.title)}` : ""}</span><button class="btn small" data-hide="${esc(f.id)}">Verstanden</button></div>`).join(""));
-  setHtml($("#inq-ready"), readyHtml());
-  const items = inq.items.filter((i) => inq.filter === "alle" || i.shown_state === inq.filter).sort((a, b) => (lastOf(a) < lastOf(b) ? 1 : -1));
-  $("#post").classList.toggle("none", !items.length);
-  if (!items.some((i) => i.uid === inq.open)) inq.open = null;
-  if (!inq.open && items.length && !items[0].unseen && matchMedia("(min-width: 1001px)").matches) inq.open = items[0].uid;
-  $("#inq-list").innerHTML = items.length ? items.map(rowHtml).join("") : inq.items.length
-    ? '<div class="empty"><h3>Nichts in dieser Auswahl</h3></div>'
-    : `<div class="how"><h2>So läuft es ab</h2><p>${inq.auto ? "Nach der nächsten täglichen Suche stehen hier die ersten Objekte." : "Das automatische Versenden ist noch aus."}</p>
-      <ol>${HOW.map(([title, text]) => `<li><b>${title}</b><span>${text}</span></li>`).join("")}</ol></div>`;
+  const uids = shownUids();
+  $("#post").classList.toggle("none", !uids.length);
+  if (!uids.includes(inq.open)) inq.open = null;
+  if (!inq.open && uids.length && wide() && !inq.items.find((i) => i.uid === uids[0])?.unseen) inq.open = uids[0];
+  renderList();
   renderDetail();
 }
 
 function renderDetail() {
-  const it = inq.items.find((x) => x.uid === inq.open);
+  const d = openDraft(), it = d || inq.items.find((x) => x.uid === inq.open), box = $("#inq-detail"), tab = d ? "entwurf" : inq.tab;
   $("#post").classList.toggle("open", !!it);
   $$("#inq-list .inq-row").forEach((r) => r.classList.toggle("on", r.dataset.uid === inq.open));
-  if (!it) { $("#inq-detail").innerHTML = inq.items.length ? '<p class="hint">Wähle links ein Objekt aus.</p>' : ""; $("#inq-detail").dataset.uid = ""; return; }
-  remember(it.documents);
-  const box = $("#inq-detail"), old = $("#reply-text"), focus = old && document.activeElement === old ? [old.selectionStart, old.selectionEnd] : null;
-  const same = box.dataset.uid === it.uid && box.dataset.tab === inq.tab;
-  box.innerHTML = detailHtml(it);
-  Object.assign(box.dataset, { uid: it.uid, tab: inq.tab });
+  if (!it) { box.innerHTML = shownUids().length ? '<p class="hint">Wähle links ein Objekt aus.</p>' : ""; box.dataset.uid = ""; return; }
+  if (!d) remember(it.documents);
+  const old = $("#reply-text"), focus = old && document.activeElement === old ? [old.selectionStart, old.selectionEnd] : null;
+  const same = box.dataset.uid === it.uid && box.dataset.tab === tab;
+  box.innerHTML = d ? draftHtml(d) : detailHtml(it);
+  Object.assign(box.dataset, { uid: it.uid, tab });
+  fitText($("#draft textarea"));
   const top = $("#post").getBoundingClientRect().top - 72;
   if (!same && top < 0) window.scrollBy(0, top);           // beim Wechsel wieder an den Anfang
   if (focus && same && $("#reply-text")) { $("#reply-text").focus(); $("#reply-text").setSelectionRange(...focus); }
@@ -299,21 +450,24 @@ async function openInquiry(uid) {
   }
 }
 
-export async function showInquiry(uid) {
-  inq.filter = "alle";
-  inq.open = uid;
+export function showInquiry(uid) {
+  Object.assign(inq, { filter: "", open: uid });        // welche Auswahl passt, zeigt sich nach dem Laden
   app.closeDrawer();
   app.setView("anfragen");
 }
 
-const FORM_DONE = { gesendet: "Als gesendet vermerkt", nochmal: "Der Helfer öffnet das Inserat in Chrome", abbrechen: "Zurückgezogen. Für diese Wohnung fragt ImmoRadar nicht mehr von selbst an." };
+export function showDrafts() {
+  Object.assign(inq, { filter: "entwuerfe", open: null });
+  app.setView("anfragen");
+}
+
+const FORM_DONE = { gesendet: "Steht jetzt unter „Gesendet“", nochmal: "Der Helfer öffnet das Inserat in Chrome", abbrechen: "Liegt wieder bei den Entwürfen" };
 async function changeForm(it, how, btn) {
-  if (how === "abbrechen" && !confirm("Diese Anfrage zurückziehen? Sie wird dann nicht gesendet.")) return;
   btn.disabled = true;
   try {
     await api(`/api/inquiries/${encodeURIComponent(it.uid)}/formular`, { method: "POST", body: JSON.stringify({ wie: how }) });
     if (how === "nochmal") wakeHelper(inq.helfer?.kennung);
-    toast(CLOUD ? later() : FORM_DONE[how], 4000);
+    toast(CLOUD ? later() : how === "abbrechen" && offState(it.listing_status) ? "Entfernt" : FORM_DONE[how], 4000);
   } catch (e) { toast(e.message, 6000); }
   await loadInquiries();
   app.refreshStats();
@@ -321,14 +475,14 @@ async function changeForm(it, how, btn) {
 
 async function sendReply() {
   const it = inq.items.find((x) => x.uid === inq.open), text = $("#reply-text").value.trim(), btn = $("#reply-send");
-  if (text === emptyDraft().trim() || text.length < 5) { toast("Bitte erst deine Antwort schreiben"); $("#reply-text").focus(); return; }
+  if (text === emptyReply().trim() || text.length < 5) { toast("Bitte erst deine Antwort schreiben"); $("#reply-text").focus(); return; }
   if (!confirm(`Antwort jetzt an ${it.reply_address} senden?`)) return;
   if (!inq.ids.has(it.uid)) inq.ids.set(it.uid, randomId());        // dieselbe Kennung bei einem zweiten Versuch
   btn.disabled = true; btn.textContent = "Wird gesendet …";
   try {
     await api(`/api/inquiries/${encodeURIComponent(it.uid)}/reply`, { method: "POST", body: JSON.stringify({ text, id: inq.ids.get(it.uid) }) });
-    inq.ids.delete(it.uid); inq.drafts.delete(it.uid);
-    toast(CLOUD ? (macState().on ? "Wird in den nächsten Minuten gesendet" : "Wird gesendet, sobald der Mac wieder an ist") : "Antwort gesendet");
+    inq.ids.delete(it.uid); inq.replies.delete(it.uid);
+    toast(CLOUD ? sendLater() : "Antwort gesendet");
     await loadInquiries();
   } catch (e) {
     if (!CLOUD) inq.ids.delete(it.uid);
@@ -389,13 +543,43 @@ export async function drawerDocs(uid) {
   }
 }
 
+// ------------------------------------------------------------------ Anfrage im Angebot
+export async function inquiryPanel(it) {
+  await fetchInquiries();
+  const box = $("#inquiry"), same = (x) => x.uid === it.uid || (!!it.dupe_key && x.dupe_key === it.dupe_key);
+  if (!box || box.dataset.uid !== it.uid) return;           // inzwischen weitergeblättert
+  const sent = inq.items.find(same), d = inq.entwuerfe.find(same), head = (more = "") => `<h3>Anfrage an den Anbieter${more}</h3>`;
+  if (sent) {
+    const [label, cls] = INQ[sent.shown_state];
+    box.innerHTML = `${head('<button class="link" data-show>Zur Anfrage</button>')}
+      ${isSent(sent) && !sent.pending ? `<p class="hint">Gesendet am ${fmtDay(sent.sent_at)} ${esc(toText(sent))}${sent.sent_by ? `, von ${esc(sent.sent_by)}` : ""}.</p>` : `<p><span class="status ${cls}">${label}</span></p>`}`;
+  } else if (d) {
+    box.innerHTML = `${head()}<p class="hint">Liegt als Entwurf bereit, ${esc(d.email ? `an ${d.email}` : `für das Kontaktformular${d.portal ? ` von ${d.portal}` : ""}`)}. Es ist noch nichts gesendet.</p>
+      <div class="actions"><button class="btn" data-show>Entwurf ansehen</button></div>`;
+  } else if (it.status !== "active") { box.hidden = true; return; } else {
+    const out = it.user_status === "verworfen";
+    box.innerHTML = `${head()}<p class="hint">${out ? "Für verworfene Angebote gibt es keinen Entwurf." : it.check_pass ? "Der Entwurf ist verworfen." : "Von selbst entsteht ein Entwurf nur, wenn die Rechnung aufgeht."}</p>
+      ${out ? "" : '<div class="actions"><button class="btn" data-create>Entwurf anlegen</button></div>'}`;
+  }
+  box.onclick = async (e) => {
+    const b = e.target.closest("button");
+    if (b && "show" in b.dataset) showInquiry((sent || d).uid);
+    if (!b || !("create" in b.dataset)) return;
+    b.disabled = true; b.textContent = "Wird angelegt …";
+    try {
+      await api(`/api/inquiries/${encodeURIComponent(it.uid)}/draft`, { method: "POST", body: JSON.stringify({ wie: "anlegen" }) });
+      showInquiry(it.uid);
+    } catch (x) { toast(x.message, 6000); b.disabled = false; b.textContent = "Entwurf anlegen"; }
+  };
+}
+
 // ------------------------------------------------------------------ Verknüpfen
 export function initPost(functions) {
   app = functions;
   const uidOf = (e) => e.target.closest("[data-uid]")?.dataset.uid;
   $("#inq-filter").addEventListener("click", (e) => {
     const f = e.target.closest("[data-filter]")?.dataset.filter;
-    if (f) { inq.filter = f; renderInquiries(); }
+    if (f) { Object.assign(inq, { filter: f, open: wide() ? inq.open : null }); renderInquiries(); }
   });
   $("#inq-errors").addEventListener("click", (e) => {
     const id = e.target.dataset.hide;
@@ -419,25 +603,24 @@ export function initPost(functions) {
     if (t.id === "reply-send") sendReply();
     const it = inq.items.find((x) => x.uid === uid);
     if (t.dataset.form) changeForm(it, t.dataset.form, t);
-    if ("copyText" in t.dataset) navigator.clipboard.writeText(it.body).then(() => toast("Text kopiert"), () => toast("Kopieren ging nicht"));
+    if (t.dataset.draft) draftAct(t.dataset.draft, t);
+    if ("copyText" in t.dataset) copyText(it ? it.body : typedOf(openDraft()).body);       // danach öffnet der Link das Inserat
   });
+  box.addEventListener("submit", (e) => { e.preventDefault(); if (e.target.matches(".mail-form")) addAddress(e.target); });
   box.addEventListener("change", (e) => {
     const { move } = e.target.dataset;
     if (move && e.target.value) run(() => patch("/api/messages", { message_id: move, uid: e.target.value }), "Mail und Anhänge verschoben");
     if ("state" in e.target.dataset) run(() => patch(`/api/inquiries/${encodeURIComponent(inq.open)}`, { state: e.target.value }), CLOUD ? later() : "Status gespeichert");
   });
-  box.addEventListener("input", (e) => { if (e.target.id === "reply-text") inq.drafts.set(inq.open, e.target.value); });
+  box.addEventListener("input", (e) => {
+    if (e.target.id === "reply-text") inq.replies.set(inq.open, e.target.value);
+    else if (e.target.closest("#draft")) typeDraft(e.target);
+  });
+  window.addEventListener("beforeunload", (e) => { if (inq.edits.size || [...inq.replies.values()].some((x) => x !== emptyReply())) e.preventDefault(); });      // nichts Getipptes verlieren
   box.addEventListener("focusin", (e) => {
-    if (e.target.id === "reply-text" && !inq.drafts.has(inq.open)) setTimeout(() => e.target.setSelectionRange(12, 12));      // Zeile nach „Guten Tag,“
+    if (e.target.id === "reply-text" && !inq.replies.has(inq.open)) setTimeout(() => e.target.setSelectionRange(12, 12));      // Zeile nach „Guten Tag,“
   });
   bindDocs(box, () => { loadInquiries(); app.refreshStats(); });
-  $("#inq-ready").addEventListener("click", async (e) => {
-    const uid = e.target.closest("[data-ready]")?.dataset.ready;
-    if (!uid) return;
-    await app.openDrawer(uid, inq.bereit.map((r) => r.uid));
-    $("#inquiry [data-look]")?.click();
-    $("#inquiry")?.scrollIntoView({ block: "nearest" });
-  });
   $("#inq-check").addEventListener("click", async (e) => {
     const btn = e.currentTarget;
     btn.disabled = true; btn.textContent = "Prüfe Postfach …";

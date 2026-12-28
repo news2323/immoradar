@@ -1,11 +1,12 @@
 // ImmoRadar Dashboard – ohne Build-Schritt, reines ES-Modul.
 // Derselbe Code läuft am Mac und online; woher die Daten kommen, regelt cloud.js.
-import { $, $$, esc, fmtEur, fmtNum, pct, count, ago, fmtDate, fmtWhen, icon, setHtml, toast, placeOf, realPhoto, keyword, coverOf, isNew, offState, offerHtml, offersHead, shownOffers, names } from "./util.js?v=b2495c9ef4";
-import { CLOUD, api, refresh, macState, person, logout, NeedLogin, showLogin } from "./cloud.js?v=b2495c9ef4";
-import { initPost, loadInquiries, loadDocuments, drawerDocs, closeViewer, isWriting } from "./post.js?v=b2495c9ef4";
-import { initStart, loadStart, renderNumbers, countsOf, topLabel, troubleOf } from "./start.js?v=b2495c9ef4";
+import { $, $$, esc, fmtEur, fmtNum, pct, count, ago, fmtDate, fmtWhen, icon, lineHtml, setHtml, toast, placeOf, realPhoto, keyword, coverOf, isNew, offState, offerHtml, offersHead, shownOffers, names } from "./util.js?v=533c588947";
+import { CLOUD, api, refresh, macState, person, logout, NeedLogin, showLogin } from "./cloud.js?v=533c588947";
+import { initPost, loadInquiries, loadDocuments, drawerDocs, inquiryPanel, closeViewer, isWriting } from "./post.js?v=533c588947";
+import { initCalculator, showCalculator, financePanel } from "./rechner.js?v=533c588947";
+import { initStart, loadStart, renderNumbers, countsOf, topLabel, troubleOf } from "./start.js?v=533c588947";
 
-let online = null, send = null;         // Seiten „Online-Zugang“ und „Anfragen versenden“, gibt es nur am Mac
+let online = null, send = null;         // Einstellungen „Online-Zugang“ und „Anfragen“, gibt es nur am Mac
 let first = null;                       // die ersten Zahlen; bis sie da sind, stehen Platzhalter auf der Seite
 
 const NO_FILTERS = { q: "", group: "", property_type: "", source: "", rented: "", price_max: "", area_min: "" };
@@ -35,6 +36,7 @@ const VIEWS = {
   uebersicht: { section: "uebersicht" },
   angebote: { title: "Angebote", section: "angebote" },
   favoriten: { title: "Merkliste", section: "angebote" },
+  rechner: { title: "Rechner", section: "rechner", sub: "Was die Finanzierung im Monat kostet" },
   anfragen: { title: "Anfragen", section: "anfragen" },
   unterlagen: { title: "Unterlagen", section: "unterlagen" },
   bewertung: { title: "Einstellungen", section: "bewertung", set: true, sub: CLOUD ? "Ändern lassen sie sich am Mac" : "" },
@@ -85,7 +87,8 @@ function setView(view) {
     $("#filters").hidden = view === "favoriten";
     renderGroups();
     loadListings(true);
-  } else if (view === "anfragen") loadInquiries().catch(problem);
+  } else if (view === "rechner") showCalculator().catch(problem);
+  else if (view === "anfragen") loadInquiries().catch(problem);
   else if (view === "unterlagen") loadDocuments().catch(problem);
   else if (view === "online") online.loadOnline(() => state.view === "online").catch(problem);
   else if (view === "versand") send.loadSend(() => state.view === "versand").catch(problem);
@@ -290,8 +293,6 @@ function sparkline(history) {
   return `<svg class="spark" viewBox="0 0 100 50" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts}"/></svg>`;
 }
 
-const lineHtml = (k, v, strong = false) => `<div class="line ${strong ? "strong" : ""}"><span>${k}</span><b>${v}</b></div>`;
-
 function verdictOf(qc) {
   const gap = fmtEur(Math.abs(qc.gap_month));
   if (qc.ratio == null) return "Keine Miete bekannt, deshalb nicht berechenbar.";
@@ -399,7 +400,8 @@ function drawerHtml(it) {
         ${scorePanel(it)}
       </div>
       <div>
-        <section class="panel" id="inquiry" ${CLOUD ? "hidden" : ""}></section>
+        <section class="panel" id="inquiry" data-uid="${esc(it.uid)}"><h3>Anfrage an den Anbieter</h3></section>
+        <section class="panel" id="finance"><h3>Finanzierung</h3></section>
         <section class="panel"><h3>Notizen</h3><textarea id="notes" aria-label="Notizen" placeholder="Rückruf, Besichtigungstermin, offene Fragen">${esc(it.notes || "")}</textarea></section>
         <section class="panel" id="drawer-docs"><h3>Unterlagen</h3></section>
         ${history.length > 1 ? `<section class="panel"><h3>Preisverlauf</h3>${sparkline(history)}${history.slice().reverse().map((h) => lineHtml(fmtDate(h.seen_at), fmtEur(h.price))).join("")}</section>` : ""}
@@ -420,7 +422,8 @@ function bindDrawer(it) {
     $$("#status-row .seg").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", x === b); });
     updateCard(uid);
   }));
-  send?.inquiryPanel(it).catch(problem);
+  inquiryPanel(it).catch(problem);
+  financePanel(it).catch(problem);
   if ($("#btn-keep")) $("#btn-keep").onclick = async () => {
     const keep = it.status === "aussortiert";
     await api(`/api/listings/${encodeURIComponent(uid)}`, { method: "PATCH", body: JSON.stringify({ keep }) });
@@ -714,12 +717,13 @@ async function init() {
   bindOffers($("#start-offers"));
   bindTuner();
   initPost({ openDrawer, closeDrawer, refreshStats, setView, setSub });
+  initCalculator({ closeDrawer, setView });
   initStart({ showGroup, reload: () => { refreshStats(); showStart().catch(problem); } });
   if (CLOUD) $$("#set-tabs .pill").filter((b) => VIEWS[b.dataset.go].local).forEach((b) => b.remove());
   else {
     [online, send] = await Promise.all([import("./online.js"), import("./send.js")]);
     online.initOnline();
-    send.initSend({ closeDrawer, setView });
+    send.initSend();
   }
   document.addEventListener("click", (e) => {
     const go = e.target.closest("[data-go]")?.dataset.go;
@@ -766,7 +770,7 @@ async function init() {
 async function showLatest() {
   await Promise.all([refreshStatus(), refreshStats()]);
   if (state.view === "uebersicht") await showStart();
-  if (state.view === "anfragen" && !isWriting()) await loadInquiries();
+  if (state.view === "anfragen" && !isWriting()) await loadInquiries(false);
   if (state.view === "unterlagen") await loadDocuments();
 }
 
