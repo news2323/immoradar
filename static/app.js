@@ -1,10 +1,10 @@
 // ImmoRadar Dashboard – ohne Build-Schritt, reines ES-Modul.
 // Derselbe Code läuft am Mac und online; woher die Daten kommen, regelt cloud.js.
-import { $, $$, esc, fmtEur, fmtNum, pct, count, ago, fmtDate, fmtWhen, icon, lineHtml, setHtml, toast, placeOf, realPhoto, keyword, coverOf, isNew, offState, offerHtml, offersHead, shownOffers, names } from "./util.js?v=7f3c2faf0d";
-import { CLOUD, api, refresh, macState, person, logout, NeedLogin, showLogin } from "./cloud.js?v=7f3c2faf0d";
-import { initPost, loadInquiries, loadDocuments, drawerDocs, inquiryPanel, showInquiry, closeViewer, isWriting } from "./post.js?v=7f3c2faf0d";
-import { initCalculator, showCalculator, financePanel } from "./rechner.js?v=7f3c2faf0d";
-import { initStart, loadStart, renderNumbers, countsOf, topLabel, troubleOf } from "./start.js?v=7f3c2faf0d";
+import { $, $$, esc, fmtEur, fmtNum, pct, count, ago, fmtDate, fmtWhen, icon, lineHtml, setHtml, toast, placeOf, realPhoto, keyword, coverOf, isNew, offState, lastSeen, offerHtml, offersHead, shownOffers, names } from "./util.js?v=229bb14f8a";
+import { CLOUD, api, refresh, macState, person, logout, NeedLogin, showLogin } from "./cloud.js?v=229bb14f8a";
+import { initPost, loadInquiries, loadDocuments, drawerDocs, inquiryPanel, showInquiry, closeViewer, isWriting } from "./post.js?v=229bb14f8a";
+import { initCalculator, showCalculator, financePanel } from "./rechner.js?v=229bb14f8a";
+import { initStart, loadStart, renderNumbers, countsOf, topLabel, troubleOf } from "./start.js?v=229bb14f8a";
 
 let online = null, send = null;         // Einstellungen „Online-Zugang“ und „Anfragen“, gibt es nur am Mac
 let first = null;                       // die ersten Zahlen; bis sie da sind, stehen Platzhalter auf der Seite
@@ -25,7 +25,7 @@ const state = {
   trail: [],                            // Angebote, durch die man in den Details blättern kann
 };
 
-const STATUS_NAMES = { neu: "Neu", favorit: "Gemerkt", kontaktiert: "Kontaktiert", besichtigt: "Besichtigt", verworfen: "Verworfen" };
+const STATUS_NAMES = { neu: "Neu", kontaktiert: "Kontaktiert", besichtigt: "Besichtigt", verworfen: "Verworfen" };
 const nearFrom = () => state.stats?.near_from ?? 0.8;
 const sourceLabel = (key) => state.config?.sources?.[key] || key;
 const typeLabel = (key) => state.config?.property_types?.[key] || key || "–";
@@ -140,7 +140,7 @@ const MORE = ["property_type", "source", "rented", "price_max", "area_min"];    
 function listingQuery() {
   const f = state.filters, p = new URLSearchParams({ sort: f.sort, limit: state.pageSize, offset: state.offset });
   if (state.view === "favoriten") {        // Gemerktes bleibt sichtbar, auch wenn es offline geht
-    p.set("user_status", "favorit");
+    p.set("gemerkt", "true");
     p.set("include_inactive", "true");
     return p;
   }
@@ -187,6 +187,7 @@ function marksHtml(it) {
   const auction = it.extra?.auction;
   return [
     offState(it.status) && ["warn", offState(it.status)[0].toUpperCase() + offState(it.status).slice(1)],
+    lastSeen(it) && ["", lastSeen(it)],
     isNew(it) && ["new", "Neu"],
     it.price_dropped && it.previous_price && ["good", `Preis gesenkt, vorher ${fmtEur(it.previous_price)}`],
     auction && ["warn", "Versteigerung"],
@@ -212,20 +213,32 @@ function markedToast({ entwurf, folgt }) {
   else toast("Gemerkt. Der Entwurf liegt bereit.", 6000, { label: "Ansehen", run: () => showInquiry(entwurf) });
 }
 
-async function setUserStatus(uid, status, silent = false) {
-  const r = await api(`/api/listings/${encodeURIComponent(uid)}`, { method: "PATCH", body: JSON.stringify({ user_status: status }) });
-  for (const it of [shownOffers.get(uid), state.items.find((x) => x.uid === uid)]) if (it) Object.assign(it, { user_status: status, status: r.status });
-  if (silent) { /* die Meldung kommt von dort, wo geklickt wurde */ } else if (status === "favorit") markedToast(r);
-  else toast(status === "verworfen" ? "Angebot verworfen" : "Status gespeichert");
+/** Merkliste ({ gemerkt }) oder Stand ({ user_status }) ändern. Verwerfen nimmt ein Angebot auch von der Merkliste, sonst
+    bleibt es dort, bis es jemand herunternimmt. before: wie es vorher war, für „Rückgängig“. */
+async function mark(uid, change, before = null) {
+  const r = await api(`/api/listings/${encodeURIComponent(uid)}`, { method: "PATCH", body: JSON.stringify(change) });
+  const now = { user_status: r.user_status, gemerkt: r.gemerkt, status: r.status };
+  for (const it of [shownOffers.get(uid), state.items.find((x) => x.uid === uid)]) if (it) Object.assign(it, now);
   refreshStats();
-  return r;
+  if (!before) return now;
+  const undo = { label: "Rückgängig", run: async () => {
+    await mark(uid, before);
+    if (state.open === uid) openDrawer(uid, state.trail);
+    if (state.view === "uebersicht") showStart().catch(problem); else if (VIEWS[state.view].section === "angebote") loadListings(true);
+  } };
+  if (change.gemerkt) markedToast(r);
+  else if (change.gemerkt === false) toast("Von der Merkliste genommen", 6000, undo);
+  else if (change.user_status === "verworfen") toast(before.gemerkt ? "Verworfen und von der Merkliste genommen" : "Angebot verworfen", 6000, undo);
+  else toast("Stand gespeichert");
+  return now;
 }
+const mineOf = (it) => ({ user_status: it.user_status, gemerkt: !!it.gemerkt });
 
 /** Karte nach einer Änderung neu zeichnen oder aus der Liste nehmen. */
 function updateCard(uid) {
   const it = shownOffers.get(uid), cards = $$(`.view:not([hidden]) .offer[data-uid="${CSS.escape(uid)}"]`);
   if (!it || !cards.length) return;
-  const gone = state.view === "favoriten" ? it.user_status !== "favorit" : it.user_status === "verworfen";
+  const gone = state.view === "favoriten" ? !it.gemerkt : it.user_status === "verworfen";
   if (!gone) { cards.forEach((c) => { c.outerHTML = offerHtml(it, nearFrom()); }); return; }
   if (state.view === "uebersicht") { showStart().catch(problem); return; }
   state.items = state.items.filter((x) => x.uid !== uid);
@@ -376,6 +389,10 @@ const descHtml = (text) => esc(text
   .replace(/\\([-*_#+.!()[\]])/g, "$1")
   .trim()).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replaceAll("**", "");
 
+/** Merkliste und Stand sind zweierlei: Auch was kontaktiert ist, bleibt gemerkt. */
+const mineHtml = (it) => `<button class="btn mark ${it.gemerkt ? "on" : ""}" id="btn-mark" aria-pressed="${!!it.gemerkt}" title="${it.gemerkt ? "Von der Merkliste nehmen" : "Auf die Merkliste setzen"}">${icon("star")}<span>${it.gemerkt ? "Auf der Merkliste" : "Merken"}</span></button>
+  <div class="segments wide" id="status-row" role="group" aria-label="Euer Stand">${Object.entries(STATUS_NAMES).map(([k, l]) => `<button class="seg ${it.user_status === k ? "on" : ""}" data-status="${k}" aria-pressed="${it.user_status === k}">${l}</button>`).join("")}</div>`;
+
 function drawerHtml(it) {
   const imgs = [...new Set((it.extra?.images?.length ? it.extra.images : [it.image_url]).filter(realPhoto))];
   const history = it.price_history || [], place = [it.street, placeLine(it)].filter(Boolean).join(", ");
@@ -397,8 +414,8 @@ function drawerHtml(it) {
         <div class="marks">${marksHtml(it)}</div>
         <div class="sum-price"><b>${fmtEur(it.price)}</b>${it.price_note ? `<span>${esc(it.price_note)}</span>` : ""}</div>
         <div class="figures">${figures.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join("")}</div>
-        <div class="segments wide" id="status-row" role="group" aria-label="Euer Stand">${Object.entries(STATUS_NAMES).map(([k, l]) => `<button class="seg ${it.user_status === k ? "on" : ""}" data-status="${k}" aria-pressed="${it.user_status === k}">${l}</button>`).join("")}</div>
-        ${it.out_reason ? `<div class="caution out-note"><span><b>${out ? "Aussortiert" : "Vorsicht"}:</b> ${esc(it.out_reason)}</span>${CLOUD || (!out && it.user_status === "favorit") ? "" : `<button class="btn small" id="btn-keep">${out ? "Doch behalten" : "Wieder aussortieren"}</button>`}</div>` : ""}
+        <div class="mine" id="mine">${mineHtml(it)}</div>
+        ${it.out_reason ? `<div class="caution out-note"><span><b>${out ? "Aussortiert" : "Vorsicht"}:</b> ${esc(it.out_reason)}</span>${CLOUD || (!out && it.gemerkt) ? "" : `<button class="btn small" id="btn-keep">${out ? "Doch behalten" : "Wieder aussortieren"}</button>`}</div>` : ""}
       </div>
     </div>
     <div class="sheet-cols">
@@ -426,15 +443,16 @@ function bindDrawer(it) {
   drawerDocs(uid).catch(problem);
   $$("#drawer [data-turn]").forEach((b) => (b.onclick = () => { const g = $("#gallery"); g.scrollBy({ left: b.dataset.turn * g.clientWidth, behavior: "smooth" }); }));
   $("#drawer .fold[data-fold]")?.addEventListener("toggle", (e) => remembered.set("immo_rechnung", e.target.open ? "1" : "0"));
-  $$("#status-row .seg").forEach((b) => (b.onclick = async () => {
-    const { status } = await setUserStatus(uid, b.dataset.status), moved = status !== it.status;         // aussortiert oder wieder dabei
-    Object.assign(it, { user_status: b.dataset.status, status });
+  $("#mine").onclick = async (e) => {
+    const b = e.target.closest("button"), was = it.status;
+    if (!b || b.dataset.status === it.user_status) return;
+    Object.assign(it, await mark(uid, b.dataset.status ? { user_status: b.dataset.status } : { gemerkt: !it.gemerkt }, mineOf(it)));
     updateCard(uid);
     if (state.open !== uid) return;
-    if (moved) { openDrawer(uid, state.trail); return; }
-    $$("#status-row .seg").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", x === b); });
+    if (it.status !== was) { openDrawer(uid, state.trail); return; }          // aussortiert oder wieder dabei
+    $("#mine").innerHTML = mineHtml(it);
     inquiryPanel(it).catch(problem);
-  }));
+  };
   inquiryPanel(it).catch(problem);
   financePanel(it).catch(problem);
   if ($("#btn-keep")) $("#btn-keep").onclick = async () => {
@@ -701,16 +719,10 @@ function bindOffers(root) {
     const card = e.target.closest(".offer[data-uid]");
     if (!card) return;
     if (e.target.closest("a")) return;          // „Inserat öffnen“
-    const uid = card.dataset.uid, before = shownOffers.get(uid).user_status, act = e.target.closest("[data-act]")?.dataset.act;
+    const uid = card.dataset.uid, before = mineOf(shownOffers.get(uid)), act = e.target.closest("[data-act]")?.dataset.act;
     if (!act) { openDrawer(uid); return; }
-    const next = act === "hide" ? "verworfen" : before === "favorit" ? "neu" : "favorit";
-    const r = await setUserStatus(uid, next, true);
+    await mark(uid, act === "hide" ? { user_status: "verworfen" } : { gemerkt: !before.gemerkt }, before);
     updateCard(uid);
-    const undo = { label: "Rückgängig", run: async () => { await setUserStatus(uid, before, true); if (state.view === "uebersicht") showStart().catch(problem); else loadListings(true); } };
-    if (next === "verworfen") toast("Angebot verworfen", 6000, undo);
-    else if (next === "neu" && state.view === "favoriten") toast("Von der Merkliste genommen", 6000, undo);
-    else if (next === "favorit") markedToast(r);
-    else toast("Von der Merkliste genommen");
   });
   root.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && e.target.classList.contains("offer")) openDrawer(e.target.dataset.uid);

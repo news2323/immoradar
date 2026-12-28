@@ -3,7 +3,7 @@
 //   online   verschlüsselte Dateien aus dem privaten Daten-Repo auf GitHub. Entschlüsselt wird erst hier im Browser.
 // Änderungen im Online-Dashboard werden als verschlüsselte Dateien unter aktionen/ abgelegt; der Mac führt sie aus
 // (jede Minute, solange er an ist). Bis dahin zeigt das Dashboard sie schon als „ausstehend“ an.
-import { esc, randomId } from "./util.js?v=7f3c2faf0d";
+import { esc, randomId } from "./util.js?v=229bb14f8a";
 
 export const CLOUD = document.documentElement.hasAttribute("data-online");
 export const MAX_FILE = 60 * 1024 * 1024;
@@ -152,11 +152,11 @@ export function macState() {
 
 function rebuild() {
   view = { entwuerfe: [], absender: { name: "", email: "" }, ...JSON.parse(JSON.stringify(post())), verworfen: new Map() };
-  view.angebote = offers().listings.map((it) => ({ ...it, user_status: "neu", notes: null, ...(view.nutzer[it.uid] || {}) }));
+  view.angebote = offers().listings.map((it) => ({ ...it, user_status: "neu", notes: null, gemerkt: false, ...(view.nutzer[it.uid] || {}) }));
   view.nachUid = new Map(view.angebote.map((it) => [it.uid, it]));
   const list = [...actions].map(([id, a]) => ({ id, ...a })).sort((x, y) => (x.file < y.file ? -1 : 1));
   for (const a of list) apply(a);
-  const marked = new Set(view.angebote.filter((x) => x.user_status === "favorit").map((x) => x.dupe_key || x.uid));
+  const marked = new Set(view.angebote.filter((x) => x.gemerkt).map((x) => x.dupe_key || x.uid));
   for (const d of view.entwuerfe) d.gemerkt = marked.has(d.dupe_key || d.uid);
   view.entwuerfe.sort((x, y) => (y.check_ratio ?? 0) - (x.check_ratio ?? 0));
 }
@@ -181,14 +181,18 @@ const factsOf = (it) => Object.fromEntries(FACTS.map((k) => [k, it?.[k] ?? null]
 const sameAs = (it) => (x) => x.uid === it.uid || (!!it.dupe_key && x.dupe_key === it.dupe_key);        // dasselbe Objekt
 
 /** Mit dem Stern kommt der Entwurf, ohne ihn verschwindet er wieder: dieselben Regeln wie mark() und drafts() in inquiry.py. */
-function setStatus(it, status) {
-  it.user_status = status;
-  if (["active", "aussortiert"].includes(it.status)) it.status = !it.out_reason || it.keep || status === "favorit" ? "active" : "aussortiert";
-  const same = sameAs(it), all = view.angebote.filter(same), d = view.entwuerfe.find(same), marked = all.some((x) => x.user_status === "favorit");
+function setMark(it, { user_status: status, gemerkt }) {
+  if (status === "favorit") [status, gemerkt] = [null, true];         // von einer Seite, die noch von früher offen ist
+  if (status === "verworfen") gemerkt = false;
+  else if (gemerkt && it.user_status === "verworfen") status ??= "neu";
+  it.user_status = status ?? it.user_status;
+  it.gemerkt = gemerkt ?? it.gemerkt;
+  if (["active", "aussortiert"].includes(it.status)) it.status = !it.out_reason || it.keep || it.gemerkt ? "active" : "aussortiert";
+  const same = sameAs(it), all = view.angebote.filter(same), d = view.entwuerfe.find(same), marked = all.some((x) => x.gemerkt && x.user_status === "neu");
   const own = (x) => x.uid === d?.uid && (d.created_by || (d.changed_by && x.user_status === "neu"));
   const wanted = all.some((x) => x.status === "active" && x.user_status !== "verworfen" && (marked || (x.user_status === "neu" && x.check_pass) || own(x)));
   if (d && !wanted) view.entwuerfe = view.entwuerfe.filter((x) => x !== d);
-  else if (!d && wanted && status === "favorit" && !view.anfragen.some(same)) view.entwuerfe.push({ ...factsOf(it), email: "", subject: "", body: "", pending: true });
+  else if (!d && wanted && gemerkt && !view.anfragen.some(same)) view.entwuerfe.push({ ...factsOf(it), email: "", subject: "", body: "", pending: true });
 }
 
 /** Entwurf wird zur Anfrage: Der Mac trägt sie gleich genauso ein. */
@@ -224,7 +228,7 @@ function apply(a) {
   if (a.art === "angebot") {
     const it = view.nachUid.get(a.uid);
     if (it && a.notes != null) it.notes = a.notes;
-    if (it && a.user_status != null) setStatus(it, a.user_status);
+    if (it && (a.user_status ?? a.gemerkt) != null) setMark(it, a);
   } else if (a.art === "anfrage" && q) {
     q.state = a.state === "auto" ? null : a.state;
     q.shown_state = q.state || q.auto_state;
@@ -334,13 +338,13 @@ function listListings(p) {
   const q = (p.get("q") || "").toLowerCase();
   const num = (k) => (p.get(k) ? Number(p.get(k)) : null);
   const priceMax = num("price_max"), areaMin = num("area_min");
-  const userStatus = p.get("user_status"), source = p.get("source"), ptype = p.get("property_type");
+  const marked = p.get("gemerkt") === "true", userStatus = p.get("user_status"), source = p.get("source"), ptype = p.get("property_type");
   let rows = view.angebote.filter((it) => (it.status === "active" || p.get("include_inactive") === "true")
-    && (userStatus ? it.user_status === userStatus : it.user_status !== "verworfen"));
-  if (!source && !userStatus) {
+    && (!marked || it.gemerkt) && (userStatus ? it.user_status === userStatus : it.user_status !== "verworfen"));
+  if (!source && !userStatus && !marked) {
     // Dubletten nur einmal zeigen: das bestbewertete Inserat je Objekt
     const best = {};
-    const rank = (x) => [x.user_status !== "neu" ? 1 : 0, x.score ?? -1];
+    const rank = (x) => [x.gemerkt || x.user_status !== "neu" ? 1 : 0, x.score ?? -1];
     for (const it of rows) {
       if (!it.dupe_key) continue;
       const cur = best[it.dupe_key];
@@ -360,6 +364,7 @@ function listListings(p) {
     return groups.every((g) => GROUPS[g](it));
   });
   rows.sort(SORTS[p.get("sort")] || SORTS.beste);
+  if (marked) rows.sort((a, b) => Number(b.status === "active") - Number(a.status === "active"));
   const offset = Number(p.get("offset") || 0), limit = Number(p.get("limit") || 60);
   return { total: rows.length, items: rows.slice(offset, offset + limit).map((it) => ({ ...it, also_on: alsoOn(it) })) };
 }
@@ -371,7 +376,7 @@ function stats() {
   return {
     ...offers().stats,
     active: n("all"), top: n("top"), near: n("near"), new_24h: n("new"), price_drops: n("dropped"),
-    favorites: view.angebote.filter((x) => x.user_status === "favorit").length,
+    favorites: view.angebote.filter((x) => x.gemerkt && x.user_status !== "verworfen").length,
     unseen_replies: view.anfragen.reduce((n, q) => n + unseenOf(q), 0),
     documents: view.unterlagen.reduce((n, u) => n + u.documents.filter((d) => d.kind !== "aussortiert").length, 0),
   };
@@ -389,8 +394,9 @@ async function cloudApi(path, opts = {}) {
     const it = view.nachUid.get(parts[1]);
     if (!it) throw new Error("Das Inserat ist nicht mehr in der Liste");
     if (method === "PATCH") {
-      const r = await act({ art: "angebot", uid: it.uid, ...body }), d = body.user_status === "favorit" && view.entwuerfe.find(sameAs(it));
-      return { ...r, status: view.nachUid.get(it.uid).status, entwurf: d ? d.uid : null, folgt: !!d && !d.body };
+      const r = await act({ art: "angebot", uid: it.uid, ...body }), d = body.gemerkt && view.entwuerfe.find(sameAs(it));
+      const { status, user_status, gemerkt } = view.nachUid.get(it.uid);
+      return { ...r, status, user_status, gemerkt, entwurf: d ? d.uid : null, folgt: !!d && !d.body };
     }
     return { ...it, also_on: alsoOn(it) };
   }

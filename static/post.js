@@ -1,6 +1,6 @@
 // E-Mails und Unterlagen: Seiten „Anfragen“ (Entwürfe und Gesendetes) und „Unterlagen“, Dateiansicht, beides auch im Angebot.
-import { $, $$, esc, fmtEur, fmtNum, fmtDay, fmtSize, fmtWhen, ago, count, icon, isNew, setHtml, toast, randomId, wakeHelper, offState } from "./util.js?v=7f3c2faf0d";
-import { CLOUD, api, macState, uploadFile, fileUrl } from "./cloud.js?v=7f3c2faf0d";
+import { $, $$, esc, fmtEur, fmtNum, fmtDay, fmtSize, fmtWhen, ago, count, icon, isNew, setHtml, toast, randomId, wakeHelper, offState } from "./util.js?v=229bb14f8a";
+import { CLOUD, api, macState, uploadFile, fileUrl } from "./cloud.js?v=229bb14f8a";
 
 let app = {};           // Funktionen aus app.js: openDrawer, closeDrawer, refreshStats, setView, setSub
 const later = () => (CLOUD ? (macState().on ? "Wird in den nächsten Minuten übernommen" : "Wird übernommen, sobald der Mac wieder an ist") : "Gespeichert");
@@ -586,7 +586,7 @@ export async function inquiryPanel(it) {
     box.innerHTML = `${head()}<p class="hint">${d.body ? `Liegt als Entwurf bereit, ${esc(d.email ? `an ${d.email}` : `für das Kontaktformular${d.portal ? ` von ${d.portal}` : ""}`)}` : "Der Entwurf wird vorbereitet"}. Es ist noch nichts gesendet.</p>
       <div class="actions"><button class="btn" data-show>Entwurf ansehen</button></div>`;
   } else {
-    const out = it.user_status === "verworfen", due = it.user_status === "favorit" || (it.user_status === "neu" && it.check_pass);
+    const out = it.user_status === "verworfen", due = it.user_status === "neu" && (it.gemerkt || it.check_pass);
     box.innerHTML = `${head()}<p class="hint">${out ? "Für verworfene Angebote gibt es keinen Entwurf." : due ? "Der Entwurf ist verworfen." : "Von selbst entsteht ein Entwurf, wenn die Rechnung aufgeht oder ihr euch das Angebot merkt."}</p>
       ${out ? "" : '<div class="actions"><button class="btn" data-create>Entwurf anlegen</button></div>'}`;
   }

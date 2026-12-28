@@ -254,6 +254,9 @@ button.row:hover .row-title { color: var(--link); }
 .tag { flex: none; padding: 1px 7px; border-radius: 5px; background: var(--soft-2); color: var(--text-2); font-size: 12px; font-weight: 600; line-height: 18px; white-space: nowrap; }
 .tag.new { background: #e5f1ff; color: #0059b3; }
 .tag.good { background: #e4f7e8; color: #006e0a; }
+.tag.gone { background: #fff1e3; color: var(--orange); }
+.offer.off .photo img { opacity: .45; filter: grayscale(1); }
+.offer.off .offer-title, .offer.off .offer-num b { color: var(--text-2); }
 
 .filters { display: grid; gap: 10px; margin-bottom: 8px; }
 .filter-row { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -336,6 +339,11 @@ button.row:hover .row-title { color: var(--link); }
 .sum-price span { color: var(--text-2); }
 .figures { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 10px 20px; margin: 12px 0 18px; }
 .figures > div { display: grid; }
+.mine { display: flex; flex-wrap: wrap; gap: 8px; }
+.mine .segments { flex: 1 1 300px; }
+.btn.mark { gap: 7px; }
+.btn.mark svg { width: 17px; height: 17px; }
+.btn.mark.on svg { color: var(--star); fill: currentColor; }
 .figures span { color: var(--text-2); font-size: 13px; }
 .figures b { font-size: 16px; font-weight: 600; letter-spacing: -.012em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .panel { min-width: 0; padding: 18px 0 20px; border-top: 1px solid var(--line); }

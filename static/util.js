@@ -56,7 +56,9 @@ export const realPhoto = (url) => !!url && !/placeholder/i.test(url);       // m
 /** Stichwörter aus dem Inserat stehen klein in den Einstellungen: „rohbau“ → „Rohbau“ */
 export const keyword = (w) => (/bedürftig$/.test(w) ? w : w[0].toUpperCase() + w.slice(1));
 /** Zustand des Inserats, wenn es nicht (mehr) in der normalen Liste steht. */
-export const offState = (status) => (status === "active" ? "" : status === "aussortiert" ? "aussortiert" : "nicht mehr online");
+export const offState = (status) => (status === "active" ? "" : status === "aussortiert" ? "aussortiert" : "nicht mehr verfügbar");
+/** Manche Portale melden nur neue Angebote. Ob ein gemerktes noch online ist, weiß dann niemand sicher, nur wann es zuletzt dabei war. */
+export const lastSeen = (it) => (it.gemerkt && it.status === "active" && Date.now() - new Date(it.last_seen) > 4 * 86400e3 ? `Zuletzt gesehen am ${fmtDay(it.last_seen)}` : "");
 
 /** Wie weit die Miete die Kosten deckt: Farbe, Prozent und ein Satz dazu. */
 export function coverOf(it, nearFrom = 0.8) {
@@ -85,10 +87,10 @@ export function offersHead(sort) {
 /** Zeile für ein Angebot: Bild, Ort und Titel, Preis, Miete, Ergebnis der Rechnung und die Knöpfe. */
 export function offerHtml(it, nearFrom) {
   shownOffers.set(it.uid, it);
-  const c = coverOf(it, nearFrom), qc = it.quickcheck || {}, fav = it.user_status === "favorit", off = offState(it.status), out = it.status === "aussortiert";
+  const c = coverOf(it, nearFrom), qc = it.quickcheck || {}, fav = !!it.gemerkt, off = offState(it.status), out = it.status === "aussortiert";
   const facts = [it.living_area && `${fmtNum(it.living_area)} m²`, it.rooms && `${fmtNum(it.rooms)} Zimmer`, it.rented == null ? "" : it.rented ? "vermietet" : "frei", names.sources[it.source]].filter(Boolean).join(" · ");
-  const tags = [off && ["gone", capital(off)], !off && isNew(it) && ["new", "Neu"], it.price_dropped && it.previous_price && ["good", "Preis gesenkt"], ["kontaktiert", "besichtigt"].includes(it.user_status) && ["", capital(it.user_status)]].filter(Boolean);
-  return `<article class="offer ${out ? "" : c.cls}" data-uid="${esc(it.uid)}" tabindex="0">
+  const tags = [off && ["gone", capital(off)], !off && isNew(it) && ["new", "Neu"], it.price_dropped && it.previous_price && ["good", "Preis gesenkt"], ["kontaktiert", "besichtigt"].includes(it.user_status) && ["", capital(it.user_status)], lastSeen(it) && ["", lastSeen(it)]].filter(Boolean);
+  return `<article class="offer ${off ? (out ? "" : "off") : c.cls}" data-uid="${esc(it.uid)}" tabindex="0">
     <span class="photo">${icon("home")}${realPhoto(it.image_url) ? `<img src="${esc(it.image_url)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}</span>
     <div class="offer-main">
       <div class="offer-place"><b>${esc(placeOf(it))}</b>${tags.map(([cls, text]) => `<span class="tag ${cls}">${text}</span>`).join("")}</div>
