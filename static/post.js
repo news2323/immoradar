@@ -1,6 +1,6 @@
 // E-Mails und Unterlagen: Seiten „Anfragen“ (Entwürfe und Gesendetes) und „Unterlagen“, Dateiansicht, beides auch im Angebot.
-import { $, $$, esc, fmtEur, fmtNum, fmtDay, fmtSize, fmtWhen, ago, count, icon, isNew, setHtml, toast, randomId, wakeHelper, offState } from "./util.js?v=533c588947";
-import { CLOUD, api, macState, uploadFile, fileUrl } from "./cloud.js?v=533c588947";
+import { $, $$, esc, fmtEur, fmtNum, fmtDay, fmtSize, fmtWhen, ago, count, icon, isNew, setHtml, toast, randomId, wakeHelper, offState } from "./util.js?v=7f3c2faf0d";
+import { CLOUD, api, macState, uploadFile, fileUrl } from "./cloud.js?v=7f3c2faf0d";
 
 let app = {};           // Funktionen aus app.js: openDrawer, closeDrawer, refreshStats, setView, setSub
 const later = () => (CLOUD ? (macState().on ? "Wird in den nächsten Minuten übernommen" : "Wird übernommen, sobald der Mac wieder an ist") : "Gespeichert");
@@ -157,11 +157,11 @@ export async function loadInquiries(always = true) {
   } catch (e) { $("#post").className = "post none"; $("#inq-list").innerHTML = `<div class="empty"><h3>Konnte nicht laden</h3>${esc(e.message)}</div>`; throw e; }
 }
 
-/** Solange ein Formular in Chrome offen ist, den Stand alle paar Sekunden zeigen. */
+/** Solange ein Formular in Chrome offen ist oder die Adresse noch gesucht wird, den Stand alle paar Sekunden zeigen. */
 let watching;
 function watchHelper() {
   clearTimeout(watching);
-  if (CLOUD || !inq.items.some((i) => ["wartet", "laeuft", "braucht_dich", "sendet"].includes(i.form_state))) return;
+  if (CLOUD || !(openDraft()?.sucht || inq.items.some((i) => ["wartet", "laeuft", "braucht_dich", "sendet"].includes(i.form_state)))) return;
   watching = setTimeout(() => {
     if ($("#view-anfragen").hidden) return;
     if (document.hidden || isWriting()) watchHelper(); else loadInquiries(false).then(app.refreshStats).catch(() => {});
@@ -268,18 +268,34 @@ function detailHtml(it) {
 // ------------------------------------------------------------------ Entwürfe
 const openDraft = () => inq.entwuerfe.find((d) => d.uid === inq.open);
 /** Was gerade im Entwurf steht, auch wenn es noch nicht gespeichert ist. basis: der Stand, auf dem das aufbaut. */
-const typedOf = (d) => inq.edits.get(d.uid) || { email: d.email, subject: d.subject, body: d.body, basis: d.changed_at };
+function typedOf(d) {
+  const e = inq.edits.get(d.uid);         // kam die Adresse erst nach dem Tippen dazu, gilt sie
+  return e ? { ...e, email: e.email || d.email } : { email: d.email, subject: d.subject, body: d.body, basis: d.changed_at };
+}
 /** Der andere hat den Entwurf geändert, während hier noch etwas Ungespeichertes steht. */
 const clashes = (d) => inq.edits.has(d.uid) && !!d.changed_by && d.changed_by !== inq.ich && typedOf(d).basis !== d.changed_at;
+const wayOf = (d) => (d.email ? "mail" : "form");
+/** Per E-Mail oder über das Portal? Nur zu sehen, wenn beides geht. */
+const waysHtml = (d) => (d.texts && (d.known || d.email) ? `<div class="inq-tools"><div class="segments" role="group" aria-label="Weg der Anfrage">${[["mail", "Per E-Mail"], ["form", `Über ${esc(d.portal)}`]]
+  .map(([k, label]) => `<button class="seg ${wayOf(d) === k ? "on" : ""}" data-way="${k}" aria-pressed="${wayOf(d) === k}">${label}</button>`).join("")}</div></div>` : "");
+/** Was zu tun ist, wenn die Anfrage nicht per E-Mail geht. */
+function formNote(d, helper) {
+  const why = d.known ? "" : d.sucht ? "ImmoRadar sieht gerade nach, ob im Inserat eine E-Mail-Adresse steht." : "Eine E-Mail-Adresse ist nicht bekannt.";
+  const where = d.portal ? `Die Anfrage geht über das Kontaktformular von ${esc(d.portal)}.` : "Die Anfrage stellst du auf der Seite des Inserats.";
+  const how = helper ? "Der Helfer füllt es in Chrome aus, auf Senden klickst du dort selbst." : "Füg den Text dort ein, klick auf Senden und hak die Anfrage hier ab.";
+  const mail = helper || d.source === "kleinanzeigen" ? "" : `Fragt es nach deiner E-Mail-Adresse, nimm <b>${esc(inq.absender.email)}</b>, damit die Antwort hier ankommt.`;
+  return `<div class="draft-note"><p>${[why, where, how, mail, esc(d.hint)].filter(Boolean).join(" ")}</p>
+      ${d.known ? "" : '<form class="mail-form"><input name="email" type="email" required pattern=".+@.+[.].+" placeholder="E-Mail des Anbieters, falls du sie kennst" aria-label="E-Mail des Anbieters" autocomplete="off"><button class="btn">Übernehmen</button></form>'}</div>`;
+}
 const copyLink = (it, main = true) => `<a class="btn ${main ? "btn-primary" : ""}" data-copy-text href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Text kopieren und Inserat öffnen</a>`;
 
 function draftRow(d) {
   const covers = d.check_ratio && Math[d.check_pass ? "round" : "floor"](d.check_ratio * 100);
   const note = inq.edits.has(d.uid) ? "nicht gespeichert" : d.pending ? "wird übernommen" : d.original ? `geändert von ${d.changed_by}` : "";
   return `<button class="inq-row ${d.uid === inq.open ? "on" : ""}" data-uid="${esc(d.uid)}">
-    <span class="inq-top"><span class="inq-title">${esc(d.title)}</span>${isNew(d) ? '<span class="tag new">Neu</span>' : ""}${covers ? `<small class="${d.check_pass ? "pass" : ""}" title="So viel der Kosten deckt die Miete">${covers} %</small>` : ""}</span>
+    <span class="inq-top"><span class="inq-title">${esc(d.title)}</span>${isNew(d) ? '<span class="tag new">Neu</span>' : ""}${d.gemerkt ? '<span class="tag">Gemerkt</span>' : ""}${covers ? `<small class="${d.check_pass ? "pass" : ""}" title="So viel der Kosten deckt die Miete">${covers} %</small>` : ""}</span>
     <span class="row-sub">${esc(factsOf(d))}</span>
-    <span class="row-sub">${d.body ? `${note ? `${esc(note)} · ` : ""}${esc(d.email ? `an ${d.email}` : `über das Formular${d.portal ? ` von ${d.portal}` : ""}`)}` : "wird vorbereitet"}</span>
+    <span class="row-sub">${d.body ? `${note ? `${esc(note)} · ` : ""}${esc(d.email ? `an ${d.email}` : `über ${d.portal || "das Inserat"}`)}` : "wird vorbereitet"}</span>
   </button>`;
 }
 
@@ -290,12 +306,11 @@ function draftHtml(d) {
   if (!d.body) return `<div class="inq-head">${headHtml(d)}</div><p class="draft-note">Der Mac bereitet den Text vor. ${macState().on ? "Das dauert ein paar Minuten." : "Er ist gerade aus und macht das, sobald er wieder an ist."}</p>`;
   const main = d.email ? button("senden", "Senden", "btn-primary", clash) : (helper ? button("ausfuellen", "Formular ausfüllen", "btn-primary", clash) : copyLink(d)) + button("gesendet", "Habe ich gesendet");
   const changed = d.changed_by && (d.original || !d.created_by) ? `Geändert von ${d.changed_by}, ${fmtWhen(d.changed_at)}.` : d.created_by ? `Angelegt von ${d.created_by}.` : "";
-  return `<div class="inq-head">${headHtml(d)}</div>
+  return `<div class="inq-head">${headHtml(d)}${waysHtml(d)}</div>
     <div class="draft-bar">${main}${button("speichern", "Speichern", "", !inq.edits.has(d.uid) || clash)}${d.email && !CLOUD ? button("test", "Testmail an mich") : ""}${button("verwerfen", "Verwerfen", "quiet")}</div>
     ${clash ? `<div class="ask"><h3>${esc(d.changed_by)} hat diesen Entwurf inzwischen geändert</h3><p>Was du geschrieben hast, ist noch nicht gespeichert.</p><div class="actions wrap">${button("fassung", `Fassung von ${esc(d.changed_by)} ansehen`)}${button("behalten", "Meine behalten")}</div></div>` : ""}
     ${d.caution ? `<p class="caution"><b>Vorsicht:</b> ${esc(d.caution)}</p>` : ""}
-    ${d.email ? "" : `<div class="draft-note"><p>Im Inserat steht keine E-Mail-Adresse. ${d.portal ? `Die Anfrage geht deshalb über das Kontaktformular von ${esc(d.portal)}.` : "Die Anfrage stellst du deshalb auf der Seite des Inserats."} ${helper ? "Der Helfer füllt es in Chrome aus, auf Senden klickst du dort selbst." : `Fragt es nach deiner E-Mail-Adresse, nimm <b>${esc(inq.absender.email)}</b>, damit die Antwort hier ankommt.`} ${esc(d.hint)}</p>
-      <form class="mail-form"><input name="email" type="email" required pattern=".+@.+[.].+" placeholder="E-Mail des Anbieters, falls du sie kennst" aria-label="E-Mail des Anbieters" autocomplete="off"><button class="btn">Übernehmen</button></form></div>`}
+    ${d.email ? "" : formNote(d, helper)}
     <form class="draft" id="draft">
       ${d.email ? `<label><span>An</span><input name="email" type="email" required pattern=".+@.+[.].+" autocomplete="off" value="${esc(e.email)}"></label>
       <label><span>Betreff</span><input name="subject" required maxlength="300" autocomplete="off" value="${esc(e.subject)}"></label>` : ""}
@@ -378,6 +393,18 @@ async function addAddress(form) {
   loadInquiries();
 }
 
+/** Anderer Weg, dieselbe Anfrage. Der vorbereitete Text passt sich an, ein selbst geschriebener bleibt. */
+async function setWay(way) {
+  const d = openDraft(), e = typedOf(d);
+  if (way === wayOf(d)) return;
+  const body = Object.values(d.texts).includes(e.body) ? d.texts[way] : e.body;
+  try {
+    await api(`/api/inquiries/${encodeURIComponent(d.uid)}/draft`, { method: "POST", body: JSON.stringify({ wie: "speichern", ...e, email: way === "mail" ? d.known : "", body }) });
+    inq.edits.delete(d.uid);
+  } catch (x) { toast(x.message, 6000); }
+  loadInquiries();
+}
+
 /** Text in die Zwischenablage. Ohne Umweg über ein Versprechen, damit es fertig ist, bevor sich der neue Tab öffnet. */
 function copyText(text) {
   const box = Object.assign(document.createElement("textarea"), { value: text });
@@ -390,7 +417,7 @@ function copyText(text) {
 }
 
 // ------------------------------------------------------------------ Liste und Inhalt
-const HOW = [["Entwurf", "Für jede Wohnung, bei der die Rechnung aufgeht, liegt hier von selbst eine fertige Anfrage."],
+const HOW = [["Entwurf", "Für jede Wohnung, bei der die Rechnung aufgeht, und für alles auf der Merkliste liegt hier eine fertige Anfrage."],
   ["Senden", "Ihr lest sie, ändert sie bei Bedarf und schickt sie selbst ab. Von allein geht nichts raus."],
   ["Antworten", "Antworten und PDFs erscheinen hier von selbst. Ihr könnt beide direkt zurückschreiben."]];
 
@@ -400,7 +427,7 @@ const shownUids = () => [...listed(), ...draftsShown()].map((x) => x.uid);
 
 function renderList() {
   const rows = listed().map(rowHtml).join("") + draftsShown().map(draftRow).join("");
-  $("#inq-list").innerHTML = rows || (inq.filter === "entwuerfe" ? '<div class="empty"><h3>Keine Entwürfe</h3>Sobald sich eine neue Wohnung rechnet, liegt ihre Anfrage hier bereit.</div>'
+  $("#inq-list").innerHTML = rows || (inq.filter === "entwuerfe" ? '<div class="empty"><h3>Keine Entwürfe</h3>Sobald sich eine neue Wohnung rechnet oder ihr euch eine merkt, liegt ihre Anfrage hier bereit.</div>'
     : inq.items.some(isSent) ? '<div class="empty"><h3>Nichts in dieser Auswahl</h3></div>' : inq.entwuerfe.length || inq.items.length ? '<div class="empty"><h3>Noch nichts gesendet</h3>Die Entwürfe schickt ihr selbst ab, wenn sie passen.</div>'
     : `<div class="how"><h2>So läuft es ab</h2><ol>${HOW.map(([title, text]) => `<li><b>${title}</b><span>${text}</span></li>`).join("")}</ol></div>`);
 }
@@ -549,16 +576,18 @@ export async function inquiryPanel(it) {
   const box = $("#inquiry"), same = (x) => x.uid === it.uid || (!!it.dupe_key && x.dupe_key === it.dupe_key);
   if (!box || box.dataset.uid !== it.uid) return;           // inzwischen weitergeblättert
   const sent = inq.items.find(same), d = inq.entwuerfe.find(same), head = (more = "") => `<h3>Anfrage an den Anbieter${more}</h3>`;
+  box.hidden = !sent && !d && it.status !== "active";
+  if (box.hidden) return;
   if (sent) {
     const [label, cls] = INQ[sent.shown_state];
     box.innerHTML = `${head('<button class="link" data-show>Zur Anfrage</button>')}
       ${isSent(sent) && !sent.pending ? `<p class="hint">Gesendet am ${fmtDay(sent.sent_at)} ${esc(toText(sent))}${sent.sent_by ? `, von ${esc(sent.sent_by)}` : ""}.</p>` : `<p><span class="status ${cls}">${label}</span></p>`}`;
   } else if (d) {
-    box.innerHTML = `${head()}<p class="hint">Liegt als Entwurf bereit, ${esc(d.email ? `an ${d.email}` : `für das Kontaktformular${d.portal ? ` von ${d.portal}` : ""}`)}. Es ist noch nichts gesendet.</p>
+    box.innerHTML = `${head()}<p class="hint">${d.body ? `Liegt als Entwurf bereit, ${esc(d.email ? `an ${d.email}` : `für das Kontaktformular${d.portal ? ` von ${d.portal}` : ""}`)}` : "Der Entwurf wird vorbereitet"}. Es ist noch nichts gesendet.</p>
       <div class="actions"><button class="btn" data-show>Entwurf ansehen</button></div>`;
-  } else if (it.status !== "active") { box.hidden = true; return; } else {
-    const out = it.user_status === "verworfen";
-    box.innerHTML = `${head()}<p class="hint">${out ? "Für verworfene Angebote gibt es keinen Entwurf." : it.check_pass ? "Der Entwurf ist verworfen." : "Von selbst entsteht ein Entwurf nur, wenn die Rechnung aufgeht."}</p>
+  } else {
+    const out = it.user_status === "verworfen", due = it.user_status === "favorit" || (it.user_status === "neu" && it.check_pass);
+    box.innerHTML = `${head()}<p class="hint">${out ? "Für verworfene Angebote gibt es keinen Entwurf." : due ? "Der Entwurf ist verworfen." : "Von selbst entsteht ein Entwurf, wenn die Rechnung aufgeht oder ihr euch das Angebot merkt."}</p>
       ${out ? "" : '<div class="actions"><button class="btn" data-create>Entwurf anlegen</button></div>'}`;
   }
   box.onclick = async (e) => {
@@ -604,6 +633,7 @@ export function initPost(functions) {
     const it = inq.items.find((x) => x.uid === uid);
     if (t.dataset.form) changeForm(it, t.dataset.form, t);
     if (t.dataset.draft) draftAct(t.dataset.draft, t);
+    if (t.dataset.way) setWay(t.dataset.way);
     if ("copyText" in t.dataset) copyText(it ? it.body : typedOf(openDraft()).body);       // danach öffnet der Link das Inserat
   });
   box.addEventListener("submit", (e) => { e.preventDefault(); if (e.target.matches(".mail-form")) addAddress(e.target); });

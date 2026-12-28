@@ -1,10 +1,10 @@
 // ImmoRadar Dashboard – ohne Build-Schritt, reines ES-Modul.
 // Derselbe Code läuft am Mac und online; woher die Daten kommen, regelt cloud.js.
-import { $, $$, esc, fmtEur, fmtNum, pct, count, ago, fmtDate, fmtWhen, icon, lineHtml, setHtml, toast, placeOf, realPhoto, keyword, coverOf, isNew, offState, offerHtml, offersHead, shownOffers, names } from "./util.js?v=533c588947";
-import { CLOUD, api, refresh, macState, person, logout, NeedLogin, showLogin } from "./cloud.js?v=533c588947";
-import { initPost, loadInquiries, loadDocuments, drawerDocs, inquiryPanel, closeViewer, isWriting } from "./post.js?v=533c588947";
-import { initCalculator, showCalculator, financePanel } from "./rechner.js?v=533c588947";
-import { initStart, loadStart, renderNumbers, countsOf, topLabel, troubleOf } from "./start.js?v=533c588947";
+import { $, $$, esc, fmtEur, fmtNum, pct, count, ago, fmtDate, fmtWhen, icon, lineHtml, setHtml, toast, placeOf, realPhoto, keyword, coverOf, isNew, offState, offerHtml, offersHead, shownOffers, names } from "./util.js?v=7f3c2faf0d";
+import { CLOUD, api, refresh, macState, person, logout, NeedLogin, showLogin } from "./cloud.js?v=7f3c2faf0d";
+import { initPost, loadInquiries, loadDocuments, drawerDocs, inquiryPanel, showInquiry, closeViewer, isWriting } from "./post.js?v=7f3c2faf0d";
+import { initCalculator, showCalculator, financePanel } from "./rechner.js?v=7f3c2faf0d";
+import { initStart, loadStart, renderNumbers, countsOf, topLabel, troubleOf } from "./start.js?v=7f3c2faf0d";
 
 let online = null, send = null;         // Einstellungen „Online-Zugang“ und „Anfragen“, gibt es nur am Mac
 let first = null;                       // die ersten Zahlen; bis sie da sind, stehen Platzhalter auf der Seite
@@ -177,7 +177,7 @@ function renderList() {
   $("#btn-more").hidden = state.items.length >= state.total;
   $(".list-head").hidden = !state.items.length || (!more && !f.q);
   if (state.items.length) { list.innerHTML = offersHead(f.sort) + state.items.map((it) => offerHtml(it, nearFrom())).join(""); return; }
-  list.innerHTML = state.view === "favoriten" ? `<div class="empty"><h3>Noch nichts gemerkt</h3>Tippe bei einem Angebot auf den Stern, dann steht es hier.</div>`
+  list.innerHTML = state.view === "favoriten" ? `<div class="empty"><h3>Noch nichts gemerkt</h3>Tippe bei einem Angebot auf den Stern. Dann steht es hier, und die Anfrage an den Anbieter liegt als Entwurf bereit.</div>`
     : state.status?.running && !state.stats?.active ? `<div class="empty"><h3>Suche läuft …</h3>Die ersten Angebote erscheinen in wenigen Minuten.</div>`
     : `<div class="empty"><h3>Nichts gefunden</h3>Mit dieser Auswahl gibt es gerade kein Angebot.<br><button class="btn" data-reset>Alle Angebote zeigen</button></div>`;
 }
@@ -205,11 +205,20 @@ function placeLine(it) {
   return [[it.zip, town].filter(Boolean).join(" ") + (part ? `, ${part}` : ""), near].filter(Boolean).join(" · ");
 }
 
+/** Gemerkt: Der Entwurf für die Anfrage kommt von selbst dazu, außer das Objekt ist schon angeschrieben oder offline. */
+function markedToast({ entwurf, folgt }) {
+  if (!entwurf) toast("Steht jetzt auf der Merkliste");
+  else if (folgt) toast(`Gemerkt. Der Entwurf ${macState().on ? "liegt in ein paar Minuten bereit" : "kommt, sobald der Mac wieder an ist"}.`, 5000);
+  else toast("Gemerkt. Der Entwurf liegt bereit.", 6000, { label: "Ansehen", run: () => showInquiry(entwurf) });
+}
+
 async function setUserStatus(uid, status, silent = false) {
-  await api(`/api/listings/${encodeURIComponent(uid)}`, { method: "PATCH", body: JSON.stringify({ user_status: status }) });
-  for (const it of [shownOffers.get(uid), state.items.find((x) => x.uid === uid)]) if (it) it.user_status = status;
-  if (!silent) toast(status === "favorit" ? "Steht jetzt auf der Merkliste" : status === "verworfen" ? "Angebot verworfen" : "Status gespeichert");
+  const r = await api(`/api/listings/${encodeURIComponent(uid)}`, { method: "PATCH", body: JSON.stringify({ user_status: status }) });
+  for (const it of [shownOffers.get(uid), state.items.find((x) => x.uid === uid)]) if (it) Object.assign(it, { user_status: status, status: r.status });
+  if (silent) { /* die Meldung kommt von dort, wo geklickt wurde */ } else if (status === "favorit") markedToast(r);
+  else toast(status === "verworfen" ? "Angebot verworfen" : "Status gespeichert");
   refreshStats();
+  return r;
 }
 
 /** Karte nach einer Änderung neu zeichnen oder aus der Liste nehmen. */
@@ -389,7 +398,7 @@ function drawerHtml(it) {
         <div class="sum-price"><b>${fmtEur(it.price)}</b>${it.price_note ? `<span>${esc(it.price_note)}</span>` : ""}</div>
         <div class="figures">${figures.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join("")}</div>
         <div class="segments wide" id="status-row" role="group" aria-label="Euer Stand">${Object.entries(STATUS_NAMES).map(([k, l]) => `<button class="seg ${it.user_status === k ? "on" : ""}" data-status="${k}" aria-pressed="${it.user_status === k}">${l}</button>`).join("")}</div>
-        ${it.out_reason ? `<div class="caution out-note"><span><b>${out ? "Aussortiert" : "Vorsicht"}:</b> ${esc(it.out_reason)}</span>${CLOUD ? "" : `<button class="btn small" id="btn-keep">${out ? "Doch behalten" : "Wieder aussortieren"}</button>`}</div>` : ""}
+        ${it.out_reason ? `<div class="caution out-note"><span><b>${out ? "Aussortiert" : "Vorsicht"}:</b> ${esc(it.out_reason)}</span>${CLOUD || (!out && it.user_status === "favorit") ? "" : `<button class="btn small" id="btn-keep">${out ? "Doch behalten" : "Wieder aussortieren"}</button>`}</div>` : ""}
       </div>
     </div>
     <div class="sheet-cols">
@@ -418,9 +427,13 @@ function bindDrawer(it) {
   $$("#drawer [data-turn]").forEach((b) => (b.onclick = () => { const g = $("#gallery"); g.scrollBy({ left: b.dataset.turn * g.clientWidth, behavior: "smooth" }); }));
   $("#drawer .fold[data-fold]")?.addEventListener("toggle", (e) => remembered.set("immo_rechnung", e.target.open ? "1" : "0"));
   $$("#status-row .seg").forEach((b) => (b.onclick = async () => {
-    await setUserStatus(uid, b.dataset.status);
-    $$("#status-row .seg").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", x === b); });
+    const { status } = await setUserStatus(uid, b.dataset.status), moved = status !== it.status;         // aussortiert oder wieder dabei
+    Object.assign(it, { user_status: b.dataset.status, status });
     updateCard(uid);
+    if (state.open !== uid) return;
+    if (moved) { openDrawer(uid, state.trail); return; }
+    $$("#status-row .seg").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", x === b); });
+    inquiryPanel(it).catch(problem);
   }));
   inquiryPanel(it).catch(problem);
   financePanel(it).catch(problem);
@@ -691,12 +704,13 @@ function bindOffers(root) {
     const uid = card.dataset.uid, before = shownOffers.get(uid).user_status, act = e.target.closest("[data-act]")?.dataset.act;
     if (!act) { openDrawer(uid); return; }
     const next = act === "hide" ? "verworfen" : before === "favorit" ? "neu" : "favorit";
-    await setUserStatus(uid, next, true);
+    const r = await setUserStatus(uid, next, true);
     updateCard(uid);
     const undo = { label: "Rückgängig", run: async () => { await setUserStatus(uid, before, true); if (state.view === "uebersicht") showStart().catch(problem); else loadListings(true); } };
     if (next === "verworfen") toast("Angebot verworfen", 6000, undo);
     else if (next === "neu" && state.view === "favoriten") toast("Von der Merkliste genommen", 6000, undo);
-    else toast(next === "favorit" ? "Steht jetzt auf der Merkliste" : "Von der Merkliste genommen");
+    else if (next === "favorit") markedToast(r);
+    else toast("Von der Merkliste genommen");
   });
   root.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && e.target.classList.contains("offer")) openDrawer(e.target.dataset.uid);

@@ -387,6 +387,7 @@ button.row:hover .row-title { color: var(--link); }
 .inq-top small { flex: none; color: var(--text-2); font-size: 13px; font-variant-numeric: tabular-nums; }
 .inq-top small.pass { color: var(--green); font-weight: 600; }
 .inq-top .tag { margin-right: auto; }
+.inq-row.on .tag:not(.new) { background: #fff; }
 .inq-title { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .unread-dot { display: inline-block; width: 9px; height: 9px; margin-right: 7px; border-radius: 50%; background: var(--blue); }
 .inq-head h2 { font-size: 21px; font-weight: 600; line-height: 1.28; letter-spacing: -.016em; overflow-wrap: anywhere; }

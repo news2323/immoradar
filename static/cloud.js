@@ -3,7 +3,7 @@
 //   online   verschlüsselte Dateien aus dem privaten Daten-Repo auf GitHub. Entschlüsselt wird erst hier im Browser.
 // Änderungen im Online-Dashboard werden als verschlüsselte Dateien unter aktionen/ abgelegt; der Mac führt sie aus
 // (jede Minute, solange er an ist). Bis dahin zeigt das Dashboard sie schon als „ausstehend“ an.
-import { esc, randomId } from "./util.js?v=533c588947";
+import { esc, randomId } from "./util.js?v=7f3c2faf0d";
 
 export const CLOUD = document.documentElement.hasAttribute("data-online");
 export const MAX_FILE = 60 * 1024 * 1024;
@@ -156,6 +156,8 @@ function rebuild() {
   view.nachUid = new Map(view.angebote.map((it) => [it.uid, it]));
   const list = [...actions].map(([id, a]) => ({ id, ...a })).sort((x, y) => (x.file < y.file ? -1 : 1));
   for (const a of list) apply(a);
+  const marked = new Set(view.angebote.filter((x) => x.user_status === "favorit").map((x) => x.dupe_key || x.uid));
+  for (const d of view.entwuerfe) d.gemerkt = marked.has(d.dupe_key || d.uid);
   view.entwuerfe.sort((x, y) => (y.check_ratio ?? 0) - (x.check_ratio ?? 0));
 }
 
@@ -176,6 +178,19 @@ function docsOf(uid) {          // Objekt in der Liste der Unterlagen, notfalls 
 const FACTS = ["uid", "dupe_key", "source", "url", "title", "price", "living_area", "municipality", "city", "image_url", "check_ratio", "check_pass", "first_seen", "portal"];
 const factsOf = (it) => Object.fromEntries(FACTS.map((k) => [k, it?.[k] ?? null]));
 
+const sameAs = (it) => (x) => x.uid === it.uid || (!!it.dupe_key && x.dupe_key === it.dupe_key);        // dasselbe Objekt
+
+/** Mit dem Stern kommt der Entwurf, ohne ihn verschwindet er wieder: dieselben Regeln wie mark() und drafts() in inquiry.py. */
+function setStatus(it, status) {
+  it.user_status = status;
+  if (["active", "aussortiert"].includes(it.status)) it.status = !it.out_reason || it.keep || status === "favorit" ? "active" : "aussortiert";
+  const same = sameAs(it), all = view.angebote.filter(same), d = view.entwuerfe.find(same), marked = all.some((x) => x.user_status === "favorit");
+  const own = (x) => x.uid === d?.uid && (d.created_by || (d.changed_by && x.user_status === "neu"));
+  const wanted = all.some((x) => x.status === "active" && x.user_status !== "verworfen" && (marked || (x.user_status === "neu" && x.check_pass) || own(x)));
+  if (d && !wanted) view.entwuerfe = view.entwuerfe.filter((x) => x !== d);
+  else if (!d && wanted && status === "favorit" && !view.anfragen.some(same)) view.entwuerfe.push({ ...factsOf(it), email: "", subject: "", body: "", pending: true });
+}
+
 /** Entwurf wird zur Anfrage: Der Mac trägt sie gleich genauso ein. */
 function addInquiry(a, values) {
   const d = view.entwuerfe.find((x) => x.uid === a.uid);
@@ -188,8 +203,11 @@ function addInquiry(a, values) {
 function applyDraft(a, q) {
   const d = view.entwuerfe.find((x) => x.uid === a.uid), mark = { changed_by: a.person, changed_at: a.am, pending: true };
   if (a.wie === "speichern" && d) {
-    const first = d.original || { subject: d.subject, body: d.body };
-    Object.assign(d, mark, { email: a.email.trim(), subject: a.subject, body: a.body, original: a.subject === first.subject && a.body === first.body ? null : first });
+    // Der vorbereitete Text hängt davon ab, ob die Anfrage per E-Mail oder über das Formular geht
+    const email = a.email.trim(), first = d.original || { subject: d.subject, body: d.body }, ready = { ...first, ...(d.texts && { body: d.texts[email ? "mail" : "form"] }) };
+    const same = a.subject === ready.subject && [ready.body, ...Object.values(d.texts || {})].includes(a.body);
+    Object.assign(d, mark, { email, subject: a.subject, body: same ? ready.body : a.body, original: same ? null : ready });
+    if (same && email === d.known && !d.created_by) Object.assign(d, { changed_by: null, changed_at: null });        // wieder wie vorbereitet
   } else if (a.wie === "verwerfen" && d) {
     view.verworfen.set(a.uid, d);
     view.entwuerfe = view.entwuerfe.filter((x) => x !== d);
@@ -205,7 +223,8 @@ function apply(a) {
   const q = view.anfragen.find((x) => x.uid === a.uid);
   if (a.art === "angebot") {
     const it = view.nachUid.get(a.uid);
-    if (it) Object.assign(it, a.user_status != null && { user_status: a.user_status }, a.notes != null && { notes: a.notes });
+    if (it && a.notes != null) it.notes = a.notes;
+    if (it && a.user_status != null) setStatus(it, a.user_status);
   } else if (a.art === "anfrage" && q) {
     q.state = a.state === "auto" ? null : a.state;
     q.shown_state = q.state || q.auto_state;
@@ -369,7 +388,10 @@ async function cloudApi(path, opts = {}) {
     if (parts.length === 1) return listListings(p);
     const it = view.nachUid.get(parts[1]);
     if (!it) throw new Error("Das Inserat ist nicht mehr in der Liste");
-    if (method === "PATCH") return act({ art: "angebot", uid: it.uid, ...body });
+    if (method === "PATCH") {
+      const r = await act({ art: "angebot", uid: it.uid, ...body }), d = body.user_status === "favorit" && view.entwuerfe.find(sameAs(it));
+      return { ...r, status: view.nachUid.get(it.uid).status, entwurf: d ? d.uid : null, folgt: !!d && !d.body };
+    }
     return { ...it, also_on: alsoOn(it) };
   }
   if (parts[0] === "inquiries") {
