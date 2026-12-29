@@ -88,7 +88,7 @@ export const signed = (v) => `${v < 0 ? "−" : "+"} ${fmtEur(Math.abs(v))}`;
 export const capital = (t) => t[0].toUpperCase() + t.slice(1);
 
 /** Woher die Miete in der Rechnung kommt. */
-export const rentKind = (qc) => (qc.rent_basis_kind === "ist" ? (qc.rent_own ? "selbst eingetragen" : qc.rent_high ? "sehr hoch" : "laut Inserat") : qc.rent_basis_kind ? (qc.rent_estimated_from_neighbour ? "geschätzt" : "Mietspiegel") : "unbekannt");
+export const rentKind = (qc) => (qc.rent_basis_kind === "ist" ? (qc.rent_own ? "selbst eingetragen" : qc.rent_unclear ? "kalt oder warm?" : qc.rent_high ? "sehr hoch" : "laut Inserat") : qc.rent_basis_kind ? (qc.rent_estimated_from_neighbour ? "geschätzt" : "Mietspiegel") : "unbekannt");
 
 /** Überschriften der Spalten. Mit sort lässt sich nach Preis und Rechnung sortieren. */
 export function offersHead(sort) {

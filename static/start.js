@@ -1,7 +1,7 @@
 // Startseite „Übersicht“: vier Zahlen, was zu erledigen ist, die besten Angebote, Stand der Anfragen, neueste Unterlagen.
-import { $, esc, count, ago, setHtml, offerHtml, offersHead, chevron } from "./util.js?v=3fea5242d4";
-import { api } from "./cloud.js?v=3fea5242d4";
-import { INQ, lastOf, inquirySummary, documentSummary, openErrors, errorPage, remember, bindDocs, docIcon, kindLabel, showInquiry, showDrafts, useKinds } from "./post.js?v=3fea5242d4";
+import { $, esc, count, ago, setHtml, offerHtml, offersHead, chevron } from "./util.js?v=fe9720a058";
+import { api } from "./cloud.js?v=fe9720a058";
+import { INQ, lastOf, inquirySummary, documentSummary, openErrors, errorPage, remember, bindDocs, docIcon, kindLabel, showInquiry, showDrafts, useKinds } from "./post.js?v=fe9720a058";
 
 const NUMBERS = [["top", ""], ["near", "Knapp dran"], ["new", "Neu seit gestern"], ["dropped", "Preis gesenkt"]];
 export const countsOf = (s) => ({ top: s.top, near: s.near, new: s.new_24h, dropped: s.price_drops });

@@ -1,8 +1,8 @@
 // Eine Frage ins eigene Claude-Konto mitnehmen: Hier entsteht der Text, mit dem Claude antworten kann, ohne ImmoRadar zu sehen.
 // Was es daraufhin ändern soll, kommt als Link zurück (tun.js).
-import { count, fmtDay, fmtEur, fmtNum, offState, placeOf, rentKind, signed, coverOf } from "./util.js?v=3fea5242d4";
-import { api } from "./cloud.js?v=3fea5242d4";
-import { INQ, isSent, kindLabel, useKinds } from "./post.js?v=3fea5242d4";
+import { count, fmtDay, fmtEur, fmtNum, offState, placeOf, rentKind, signed, coverOf } from "./util.js?v=fe9720a058";
+import { api } from "./cloud.js?v=fe9720a058";
+import { INQ, isSent, kindLabel, useKinds } from "./post.js?v=fe9720a058";
 
 const OFFERS = 40;                  // so viele Angebote stehen höchstens in der Liste
 

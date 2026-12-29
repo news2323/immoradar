@@ -1,7 +1,7 @@
 // Einstellungen „Anfragen“: die Angaben, die unter jeder Anfrage stehen, und am Mac der Helfer für Kontaktformulare.
-import { $, esc, ago, setHtml, toast, wakeHelper } from "./util.js?v=3fea5242d4";
-import { CLOUD, api, macState } from "./cloud.js?v=3fea5242d4";
-import { showErrors } from "./post.js?v=3fea5242d4";
+import { $, esc, ago, setHtml, toast, wakeHelper } from "./util.js?v=fe9720a058";
+import { CLOUD, api, macState } from "./cloud.js?v=fe9720a058";
+import { showErrors } from "./post.js?v=fe9720a058";
 
 let info = null, timer = null, visible = () => true, follow = () => {};
 const call = (path, method, body) => api(path, { method, body: JSON.stringify(body || {}) });
