@@ -1,8 +1,8 @@
 // Eine Frage ins eigene Claude-Konto mitnehmen: Hier entsteht der Text, mit dem Claude antworten kann, ohne ImmoRadar zu sehen.
 // Was es daraufhin ändern soll, kommt als Link zurück (tun.js).
-import { count, fmtDay, fmtEur, fmtNum, offState, placeOf, rentKind, signed, coverOf } from "./util.js?v=849beb2382";
-import { api } from "./cloud.js?v=849beb2382";
-import { INQ, isSent, kindLabel, useKinds } from "./post.js?v=849beb2382";
+import { count, fmtDay, fmtEur, fmtNum, offState, placeOf, rentKind, signed, coverOf } from "./util.js?v=3fea5242d4";
+import { api } from "./cloud.js?v=3fea5242d4";
+import { INQ, isSent, kindLabel, useKinds } from "./post.js?v=3fea5242d4";
 
 const OFFERS = 40;                  // so viele Angebote stehen höchstens in der Liste
 
@@ -110,14 +110,22 @@ const LINKS = `Möchte ich etwas eintragen, ändern oder ansehen, gib mir dafür
 - Angebot öffnen: BASIS#tu/zeigen?angebot=KENNUNG
 - Liste filtern: BASIS#tu/suchen?text=Augsburg&preis_bis=250000&flaeche_ab=50&vermietet=ja
 - Rechner ausfüllen: BASIS#tu/rechner?preis=300000&eigenkapital=60000&jahre=10&zins=4,2&tilgung=2
+- Bewertung ändern, gilt für alle: BASIS#tu/bewertung?verhandlung=10&zins=4,2&tilgung=2&ruecklage=1&mietausfall=2&mietspiegel=5&baujahr=1985&knapp=80&mindestpreis=800 (nur, was sich ändern soll; mietspiegel ist der Zu- oder Abschlag in Prozent)
+- Suche ändern, gilt für alle: BASIS#tu/suche?preis_ab=50000&preis_bis=400000&flaeche_ab=40&flaeche_bis=0&umkreis=30&dazwischen=ja&arten=wohnung,haus,mehrfamilienhaus&ort_dazu=Ulm&ort_weg=Augsburg&ohne_dazu=Dachgeschoss&ohne_weg=Mietkauf (nur, was sich ändern soll; 0 heißt egal)
 Schreib sie als [Auf die Merkliste setzen](Adresse) und setz die echte Kennung ein. Text in der Adresse kodierst du: + für ein Leerzeichen, %26 für &, %0A für eine neue Zeile, %28 und %29 für Klammern. Ohne meinen Klick ändert sich nichts, sag also nie, etwas sei schon eingetragen. Texte an Anbieter schreibst du mir einfach hin, ohne Gruß und Namen. Ich setze sie selbst in den Entwurf ein und sende selbst.`;
+
+function searchText({ werte: w, arten }) {
+  const to = (low, high, show) => [low && `ab ${show(low)}`, high && `bis ${show(high)}`].filter(Boolean).join(" ") || "egal";
+  return lines([["Objektart", w.arten.map((k) => arten[k]).join(", ")], ["Kaufpreis", to(w.preis_ab, w.preis_bis, fmtEur)], ["Wohnfläche", to(w.flaeche_ab, w.flaeche_bis, (x) => `${fmtNum(x)} m²`)],
+    ["Orte", `${w.orte.map((o) => o.name).join(", ")}, jeweils ${w.umkreis} km rundherum${w.orte.length > 1 && w.dazwischen ? " und alles dazwischen" : ""}`], ["Wegbleiben Angebote mit diesen Wörtern", w.ohne.join(", ")]]);
+}
 
 /** Stellt den Text zusammen. place: { uid } das Angebot, um das es geht. */
 export async function briefing(question, { uid } = {}) {
-  const [b, inq, all, marked] = await Promise.all([api("/api/bewertung"), api("/api/inquiries"), uid ? null : api("/api/listings?sort=beste&limit=500"), uid ? null : api("/api/listings?gemerkt=true&include_inactive=true&limit=20")]);
+  const [b, search, inq, all, marked] = await Promise.all([api("/api/bewertung"), api("/api/suche"), api("/api/inquiries"), uid ? null : api("/api/listings?sort=beste&limit=500"), uid ? null : api("/api/listings?gemerkt=true&include_inactive=true&limit=20")]);
   const data = uid ? await aboutOffer(uid, inq) : [section("Was gerade ansteht", pendingText(inq)), section("Angebote", offersText(all, marked.items, question))];
   return [
-    `Du hilfst mir bei ImmoRadar. Das ist unser Programm, das Eigentumswohnungen rund um Augsburg und München sucht und ausrechnet, ob sie sich als Kapitalanlage tragen. Du kannst es nicht öffnen. Was du für meine Frage brauchst, steht unten, Stand ${fmtDay(new Date().toISOString())}.`,
+    `Du hilfst mir bei ImmoRadar. Das ist unser Programm, das Immobilien zum Kauf sucht und ausrechnet, ob sie sich als Kapitalanlage tragen. Du kannst es nicht öffnen. Was du für meine Frage brauchst, steht unten, Stand ${fmtDay(new Date().toISOString())}.`,
     section("Meine Frage", question),
     section("So antwortest du", `- Auf Deutsch, mit Du, kurz und in einfachen Worten. Zuerst das Ergebnis in einem Satz, dann woher die Miete kommt, was fehlt oder unsicher ist, was sich ändern müsste und was als Nächstes zu klären wäre.
 - Nimm Zahlen nur von hier unten oder rechne sie daraus Schritt für Schritt aus. Halte auseinander, was im Inserat oder in Unterlagen steht, was geschätzt ist und was du annimmst.
@@ -126,6 +134,7 @@ export async function briefing(question, { uid } = {}) {
 - Fehlt dir etwas, sag, was ich dir noch geben soll, zum Beispiel eine Datei.`),
     section("Etwas ändern oder zeigen", LINKS.replaceAll("BASIS", location.href.split("#")[0])),
     section("So rechnet ImmoRadar", rules(b.werte)),
+    section("Wonach es sucht", searchText(search)),
     ...data,
   ].filter(Boolean).join("\n\n").replace(/\u00a0/g, " ");
 }

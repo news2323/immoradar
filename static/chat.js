@@ -2,9 +2,9 @@
 //   Wem das Abo gehört: Gefragt und gerechnet wird am Mac (chat.py). Online gehen Fragen als Änderung dorthin, die
 //   Antworten holt cloud.js verschlüsselt ab.
 //   Alle anderen fragen über ihr eigenes Claude-Konto: Hier entsteht der Text dafür, sie fügen ihn dort ein (uebergabe.js).
-import { $, esc, ago, copyText, fmtNext, icon, setHtml, toast, randomId } from "./util.js?v=849beb2382";
-import { CLOUD, api, macState, person } from "./cloud.js?v=849beb2382";
-import { briefing } from "./uebergabe.js?v=849beb2382";
+import { $, esc, ago, copyText, fmtNext, icon, setHtml, toast, randomId } from "./util.js?v=3fea5242d4";
+import { CLOUD, api, macState, person } from "./cloud.js?v=3fea5242d4";
+import { briefing } from "./uebergabe.js?v=3fea5242d4";
 
 const TAB = randomId();             // Claude öffnet Seiten nur in dem Tab, in dem gefragt wurde
 const store = { get: (k) => { try { return sessionStorage.getItem(k); } catch (_) { return null; } }, set: (k, v) => { try { sessionStorage.setItem(k, v); } catch (_) { /* egal */ } } };
@@ -218,7 +218,7 @@ function render() {
 }
 
 // ------------------------------------------------------------------ Was Claude auf der Seite tut
-const PAGES = { merkliste: "favoriten", portale: "quellen" };
+const PAGES = { merkliste: "favoriten", portale: "quellen", kontaktangaben: "versand" };
 
 /** Eine Seite öffnen. Auf schmalen Bildschirmen tritt das Gespräch dafür zurück. */
 function command(b) {

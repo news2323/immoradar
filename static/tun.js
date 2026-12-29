@@ -1,17 +1,11 @@
 // Was Claude im eigenen Konto vorschlägt, kommt als Link zurück (#tu/…, siehe uebergabe.js). Zeigen geht sofort, ändern erst nach einem Ja.
 // Dazu „Angebot hinzufügen“, das sich auf demselben Weg ausfüllen lässt. Einen Link zum Senden gibt es nicht.
-import { $, esc, fmtEur, placeOf, toast } from "./util.js?v=849beb2382";
-import { api, macState } from "./cloud.js?v=849beb2382";
+import { $, esc, fmtEur, placeOf, toast, numberOf } from "./util.js?v=3fea5242d4";
+import { api, macState } from "./cloud.js?v=3fea5242d4";
 
 let app = {};                       // Funktionen aus app.js
 const yesNo = (x) => ({ ja: true, nein: false }[String(x || "").trim().toLowerCase()] ?? null);
 const later = (text) => `${text} ${macState().on ? "Das dauert ein paar Minuten." : "Das passiert, sobald der Mac wieder an ist."}`;
-
-/** „215.000“, „215000“ und „4,5“ verstehen. null: keine Zahl. */
-function numberOf(text) {
-  const t = String(text ?? "").replace(/[\s€%]/g, ""), x = Number(/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(t) ? t.replace(/\./g, "").replace(",", ".") : t.replace(",", "."));
-  return t && Number.isFinite(x) && x >= 0 ? x : null;
-}
 
 /** Ein kleines Fenster. run bekommt das Formular; geht etwas schief, steht es im Fenster. */
 function dialog({ title, body, yes, run, wide = false }) {
@@ -64,6 +58,9 @@ export function addOffer(first = new URLSearchParams()) {
 }
 
 // ------------------------------------------------------------------ Änderungen an einem Angebot
+const HINT = '<p class="hint">Der Vorschlag kommt aus einem Link, zum Beispiel aus deinem Gespräch mit Claude.</p>';
+/** Je Zeile: was, neuer Wert, bisheriger Wert */
+const linesHtml = (rows) => rows.map(([label, now, before]) => `<div class="line"><span>${esc(label)}</span><b>${esc(now)}${before && before !== now ? `<small>bisher ${esc(before)}</small>` : ""}</b></div>`).join("");
 const exact = (x) => `${x.toLocaleString("de-DE", Number.isInteger(x) ? {} : { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
 const OWN = { kaltmiete: ["rent_monthly", "Kaltmiete", exact], hausgeld: ["hausgeld", "Hausgeld", exact], baujahr: ["year_built", "Baujahr", String] };
 const STATES = { neu: "Neu", kontaktiert: "Kontaktiert", besichtigt: "Besichtigt", verworfen: "Verworfen" };
@@ -97,9 +94,59 @@ const CHANGES = {
     const rented = yesNo(p.get("vermietet"));
     if (rented != null) { own.rented = rented; rows.push(["Vermietet", rented ? "ja" : "nein", it.rented == null ? "" : it.rented ? "ja" : "nein"]); }
     if (!rows.length) throw new Error("In dem Link stehen keine Werte");
-    return { title: "Diese Werte eintragen?", more: `${rows.map(([label, now, before]) => `<div class="line"><span>${label}</span><b>${esc(now)}${before && before !== now ? `<small>bisher ${esc(before)}</small>` : ""}</b></div>`).join("")}<p>Sie gelten dann statt der Angabe im Inserat, und die Rechnung ändert sich.</p>`, run: () => app.saveOwn(it, own) };
+    return { title: "Diese Werte eintragen?", more: `${linesHtml(rows)}<p>Sie gelten dann statt der Angabe im Inserat, und die Rechnung ändert sich.</p>`, run: () => app.saveOwn(it, own) };
   },
 };
+
+// ------------------------------------------------------------------ Einstellungen, sie gelten für alle
+const CALC = { verhandlung: "verhandlung", zins: "zins", tilgung: "tilgung", ruecklage: "ruecklage_eur_qm_monat", mietausfall: "mietausfall",
+  mietspiegel: "mietspiegel_anpassung", baujahr: "baujahr_unbekannt", knapp: "knapp_dran_ab", mindestpreis: "min_preis_qm_plausibel" };
+const SEARCH = { preis_ab: ["Kaufpreis von", "€"], preis_bis: ["Kaufpreis bis", "€"], flaeche_ab: ["Wohnfläche von", "m²"], flaeche_bis: ["Wohnfläche bis", "m²"], umkreis: ["Umkreis", "km"] };
+const list = (text) => (text || "").split(",").map((x) => x.trim()).filter(Boolean);
+const signedNumber = (text) => { const x = numberOf(text.trim().replace(/^[-−]/, "")); return x != null && /^\s*[-−]/.test(text) ? -x : x; };
+
+const SETTINGS = {
+  async bewertung(p) {
+    const b = await api("/api/bewertung"), werte = {}, rows = [];
+    for (const [name, key] of Object.entries(CALC)) {
+      if (!p.get(name)) continue;
+      const f = b.felder.find((x) => x.key === key), x = signedNumber(p.get(name)), show = (v) => `${v.toLocaleString("de-DE", { maximumFractionDigits: 2, useGrouping: key !== "baujahr_unbekannt" })} ${f.unit}`.trim(), now = Math.round(b.werte[key] * f.scale * 100) / 100;
+      if (x == null || x < f.min || x > f.max) throw new Error(`${f.label}: Bitte einen Wert zwischen ${f.min} und ${f.max}`);
+      if (x === now) continue;
+      werte[key] = x / f.scale;
+      rows.push([f.label, show(x), show(now)]);
+    }
+    return { title: "Bewertung für euch beide ändern?", rows, werte, note: "Danach werden alle Angebote neu gerechnet." };
+  },
+  async suche(p) {
+    const s = await api("/api/suche"), werte = {}, rows = [], was = s.werte;
+    for (const [name, [label, unit]] of Object.entries(SEARCH)) {
+      if (!p.get(name)) continue;
+      const x = numberOf(p.get(name)), show = (v) => (v == null ? "egal" : `${v.toLocaleString("de-DE")} ${unit}`), next = name === "umkreis" ? x : x || null;
+      if (x == null || (name === "umkreis" && (x < s.umkreis[0] || x > s.umkreis[1]))) throw new Error(name === "umkreis" ? `Der Umkreis muss zwischen ${s.umkreis[0]} und ${s.umkreis[1]} km liegen` : `${label}: „${p.get(name)}“ ist keine Zahl`);
+      if (next === was[name]) continue;
+      werte[name] = next;
+      rows.push([label, show(next), show(was[name])]);
+    }
+    const kinds = list(p.get("arten")).filter((k) => Object.hasOwn(s.arten, k)), between = yesNo(p.get("dazwischen")), shown = (keys) => keys.map((k) => s.arten[k]).join(", ");
+    if (kinds.length && kinds.join() !== was.arten.join()) { werte.arten = kinds; rows.push(["Gesucht werden", shown(kinds), shown(was.arten)]); }
+    if (between != null && between !== was.dazwischen) { werte.dazwischen = between; rows.push(["Auch alles dazwischen", between ? "ja" : "nein", was.dazwischen ? "ja" : "nein"]); }
+    for (const [key, name, label] of [["orte", "ort", "Ort"], ["ohne", "ohne", "Ausschlusswort"]]) {
+      const have = was[key].map((x) => x.name ?? x), known = (text) => have.find((x) => x.toLowerCase() === text.toLowerCase());
+      const more = list(p.get(`${name}_dazu`)).filter((x) => !known(x)), less = list(p.get(`${name}_weg`)).map(known).filter(Boolean);
+      if (!more.length && !less.length) continue;
+      werte[key] = [...have.filter((x) => !less.includes(x)), ...more];
+      rows.push(...more.map((x) => [`${label} dazu`, x]), ...less.map((x) => [`${label} weg`, x]));
+    }
+    return { title: "Suche für euch beide ändern?", rows, werte, note: "Was nicht mehr passt, verschwindet aus der Liste, Gemerktes bleibt. Neue Angebote kommen mit der nächsten Suche." };
+  },
+};
+
+async function askSetting(what, p) {
+  const { title, rows, werte, note } = await SETTINGS[what](p);
+  if (!rows.length) throw new Error("Das ist schon so eingestellt");
+  dialog({ title, yes: "Ja", body: `${linesHtml(rows)}<p>${note}</p>${HINT}`, run: async () => { await app.saveSetting(what, werte); } });
+}
 
 // ------------------------------------------------------------------ Links
 const PAGES = { unterlagen: "showObject", anfragen: "showInquiry" };
@@ -128,9 +175,10 @@ export async function openLink(hash) {
   const [, what, query] = /^#tu\/(\w+)\??(.*)$/.exec(hash) || [], p = new URLSearchParams(query);
   try {
     if (Object.hasOwn(SHOWS, what || "")) { await SHOWS[what](p); return; }
+    if (Object.hasOwn(SETTINGS, what || "")) { await askSetting(what, p); return; }
     if (!Object.hasOwn(CHANGES, what || "")) throw new Error("Diesen Link kennt ImmoRadar nicht");
     const it = await offer(p), { title, more = "", run } = CHANGES[what](p, it);
-    dialog({ title, yes: "Ja", body: `<p><b>${esc(placeOf(it))}, ${fmtEur(it.price)}</b><br>${esc(it.title)}</p>${more}<p class="hint">Der Vorschlag kommt aus einem Link, zum Beispiel aus deinem Gespräch mit Claude.</p>`, run });
+    dialog({ title, yes: "Ja", body: `<p><b>${esc(placeOf(it))}, ${fmtEur(it.price)}</b><br>${esc(it.title)}</p>${more}${HINT}`, run });
   } catch (e) { toast(e.message, 5000); }
 }
 

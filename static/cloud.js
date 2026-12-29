@@ -3,7 +3,7 @@
 //   online   verschlüsselte Dateien aus dem privaten Daten-Repo auf GitHub. Entschlüsselt wird erst hier im Browser.
 // Änderungen im Online-Dashboard werden als verschlüsselte Dateien unter aktionen/ abgelegt; der Mac führt sie aus
 // (jede Minute, solange er an ist). Bis dahin zeigt das Dashboard sie schon als „ausstehend“ an.
-import { esc, randomId } from "./util.js?v=849beb2382";
+import { esc, randomId } from "./util.js?v=3fea5242d4";
 
 export const CLOUD = document.documentElement.hasAttribute("data-online");
 export const MAX_FILE = 60 * 1024 * 1024;
@@ -132,6 +132,9 @@ async function loadActions() {
   return changed;
 }
 
+/** Gibt es Änderungen an den Einstellungen oder einen Suchlauf, die der Mac noch nicht ausgeführt hat? */
+export const settingsPending = () => [...actions.values()].some((a) => ["bewertung", "suche", "suchlauf", "kontakt"].includes(a.art));
+
 /** Liste der Gespräche mit Claude. Gibt es noch keine, fehlt die Datei. */
 const loadChats = () => load("chats.bin").catch(() => false);
 
@@ -154,7 +157,8 @@ export function macState() {
 }
 
 function rebuild() {
-  view = { entwuerfe: [], absender: { name: "", email: "" }, ...JSON.parse(JSON.stringify(post())), verworfen: new Map() };
+  const { bewertung, suche } = offers();
+  view = { entwuerfe: [], absender: { name: "", email: "" }, ...JSON.parse(JSON.stringify({ ...post(), bewertung, suche })), verworfen: new Map() };
   view.angebote = offers().listings.map((it) => ({ ...it, user_status: "neu", notes: null, gemerkt: false, ...(view.nutzer[it.uid] || {}) }));
   view.nachUid = new Map(view.angebote.map((it) => [it.uid, it]));
   const list = [...actions].map(([id, a]) => ({ id, ...a })).sort((x, y) => (x.file < y.file ? -1 : 1));
@@ -184,12 +188,13 @@ const factsOf = (it) => Object.fromEntries(FACTS.map((k) => [k, it?.[k] ?? null]
 const sameAs = (it) => (x) => x.uid === it.uid || (!!it.dupe_key && x.dupe_key === it.dupe_key);        // dasselbe Objekt
 
 /** Mit dem Stern kommt der Entwurf, ohne ihn verschwindet er wieder: dieselben Regeln wie mark() und drafts() in inquiry.py. */
-function setMark(it, { user_status: status, gemerkt }) {
+function setMark(it, { user_status: status, gemerkt, keep }) {
   if (status === "favorit") [status, gemerkt] = [null, true];         // von einer Seite, die noch von früher offen ist
   if (status === "verworfen") gemerkt = false;
   else if (gemerkt && it.user_status === "verworfen") status ??= "neu";
   it.user_status = status ?? it.user_status;
   it.gemerkt = gemerkt ?? it.gemerkt;
+  it.keep = keep ?? it.keep;
   if (["active", "aussortiert"].includes(it.status)) it.status = !it.out_reason || it.keep || it.gemerkt ? "active" : "aussortiert";
   const same = sameAs(it), all = view.angebote.filter(same), d = view.entwuerfe.find(same), marked = all.some((x) => x.gemerkt && x.user_status === "neu");
   const own = (x) => x.uid === d?.uid && (d.created_by || (d.changed_by && x.user_status === "neu"));
@@ -226,12 +231,28 @@ function applyDraft(a, q) {
   } else if (a.wie === "gesendet") addInquiry(a, { channel: "formular", form_state: "gesendet", auto_state: "offen", shown_state: "offen" });
 }
 
+/** Bewertung und Suche gelten für alle. Hier steht schon, was der Mac gleich einrechnet; dieselben Regeln wie in bewertung.py und suche.py. */
+function applySetting(a) {
+  const x = view[a.art], first = a.art === "suche" ? x?.vorgabe : x?.reel;
+  if (!x) return;
+  if (a.wie === "filter_loeschen") x.filter = x.filter.filter((f) => f.name !== a.name);
+  else if (a.wie === "filter_speichern") x.filter = [...x.filter.filter((f) => f.name !== a.name), { name: a.name, werte: a.werte || x.werte, fest: false }];
+  else {
+    const { orte, ...rest } = a.wie === "zuruecksetzen" ? first : a.werte;
+    if (orte) rest.orte = orte.map((o) => [...x.werte.orte, ...first.orte].find((y) => y.name === (o.name ?? o)) || { name: o.name ?? o, kreis: null });
+    Object.assign(x.werte, rest);
+    Object.assign(x, { pending: true, geaendert: { person: a.person, am: a.am } });
+  }
+  if (a.art === "suche") x.angepasst = Object.keys(x.werte).filter((k) => JSON.stringify(x.werte[k]) !== JSON.stringify(first[k]));
+  else x.aktiv = x.filter.find((f) => Object.keys(x.werte).every((k) => Math.abs(f.werte[k] - x.werte[k]) < 1e-9))?.name ?? null;
+}
+
 function apply(a) {
   const q = view.anfragen.find((x) => x.uid === a.uid);
   if (a.art === "angebot") {
     const it = view.nachUid.get(a.uid);
     if (it && a.notes != null) it.notes = a.notes;
-    if (it && (a.user_status ?? a.gemerkt) != null) setMark(it, a);
+    if (it && (a.user_status ?? a.gemerkt ?? a.keep) != null) setMark(it, a);
   } else if (a.art === "werte") {           // gerechnet wird am Mac
     const it = view.nachUid.get(a.uid);
     if (it) {
@@ -272,6 +293,11 @@ function apply(a) {
       }
       break;
     }
+  } else if (a.art === "bewertung" || a.art === "suche") applySetting(a);
+  else if (a.art === "suchlauf") view.startet = true;
+  else if (a.art === "kontakt" && view.versand) {
+    Object.assign(view.versand.kontakt, a.werte);
+    view.versand.pending = true;
   } else if (a.art === "auswerten") {
     const x = (view.auswertungen ??= {})[a.uid];
     if (x) Object.assign(x, { stand: "laeuft", schritt: macState().on ? "Wartet auf den Mac" : "Beginnt, sobald der Mac wieder an ist" });
@@ -351,7 +377,8 @@ function listListings(p) {
   const num = (k) => (p.get(k) ? Number(p.get(k)) : null);
   const priceMax = num("price_max"), areaMin = num("area_min");
   const marked = p.get("gemerkt") === "true", userStatus = p.get("user_status"), source = p.get("source"), ptype = p.get("property_type");
-  let rows = view.angebote.filter((it) => (it.status === "active" || p.get("include_inactive") === "true")
+  const wanted = p.get("only_out") === "true" ? "aussortiert" : "active";
+  let rows = view.angebote.filter((it) => (it.status === wanted || p.get("include_inactive") === "true")
     && (!marked || it.gemerkt) && (userStatus ? it.user_status === userStatus : it.user_status !== "verworfen"));
   if (!source && !userStatus && !marked) {
     // Dubletten nur einmal zeigen: das bestbewertete Inserat je Objekt
@@ -387,7 +414,7 @@ function stats() {
   const n = (group) => listListings(new URLSearchParams({ limit: 0, [`only_${group}`]: "true" })).total;      // genau so viele, wie die Liste zeigt
   return {
     ...offers().stats,
-    active: n("all"), top: n("top"), near: n("near"), new_24h: n("new"), price_drops: n("dropped"),
+    active: n("all"), top: n("top"), near: n("near"), new_24h: n("new"), price_drops: n("dropped"), out: n("out"),
     favorites: view.angebote.filter((x) => x.gemerkt && x.user_status !== "verworfen").length,
     unseen_replies: view.anfragen.reduce((n, q) => n + unseenOf(q), 0),
     documents: view.unterlagen.reduce((n, u) => n + u.documents.filter((d) => d.kind !== "aussortiert").length, 0),
@@ -453,9 +480,20 @@ async function cloudApi(path, opts = {}) {
     if (parts.length === 1) return { items: view.unterlagen.map((it) => ({ ...it, auswertung: briefOf(view.auswertungen?.[it.uid]) })), arten: view.arten };
     return act({ art: "unterlage", doc: parts[1], kind: body.kind });
   }
+  if (parts[0] === "bewertung" || parts[0] === "suche") {
+    if (parts[1]) await act({ art: "bewertung", ...(method === "DELETE" ? { wie: "filter_loeschen", name: parts[2] } : { wie: "filter_speichern", name: body.name, werte: body.werte }) });
+    else if (method !== "GET") await act({ art: parts[0], ...(method === "DELETE" ? { wie: "zuruecksetzen" } : { wie: "werte", werte: body.werte }) });
+    return JSON.parse(JSON.stringify(view[parts[0]]));
+  }
+  if (parts[0] === "versand" && parts.length === 1) {
+    if (method === "PUT") await act({ art: "kontakt", werte: body.kontakt });
+    return JSON.parse(JSON.stringify(view.versand));
+  }
+  if (parts[0] === "runs" && method === "POST") { await act({ art: "suchlauf" }); return { started: true, ausstehend: true }; }
   if (method === "GET") {
     if (parts[0] === "stats") return stats();
-    if (["status", "config", "runs", "bewertung"].includes(parts[0])) return offers()[parts[0]];
+    if (parts[0] === "status") return { ...offers().status, running: !!(view.sucht || view.startet), startet: !!view.startet && !view.sucht };
+    if (["config", "runs"].includes(parts[0])) return offers()[parts[0]];
   }
   throw new Error("Das geht nur am Mac");
 }

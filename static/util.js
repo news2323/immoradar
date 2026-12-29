@@ -39,6 +39,12 @@ export function fmtNext(iso, word) {
 }
 export const fmtSize = (n) => (n == null ? "" : n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1).replace(".", ",")} MB`);
 
+/** „215.000“, „215000“ und „4,5“ verstehen. null: keine Zahl. */
+export function numberOf(text) {
+  const t = String(text ?? "").replace(/[\s€%]/g, ""), x = Number(/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(t) ? t.replace(/\./g, "").replace(",", ".") : t.replace(",", "."));
+  return t && Number.isFinite(x) && x >= 0 ? x : null;
+}
+
 // ------------------------------------------------------------------ Symbole (Strichstärke wie SF Symbols)
 const PATHS = {
   star: '<path d="m12 3.4 2.7 5.5 6 .9-4.4 4.2 1.1 6-5.4-2.9L6.6 20l1.1-6L3.3 9.8l6-.9z"/>',
@@ -48,6 +54,7 @@ const PATHS = {
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   save: '<path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14"/>',
   open: '<path d="M13.5 4.5h6v6M19.2 4.8 11 13M18 13.8v3.7a2 2 0 0 1-2 2H6.5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h3.7"/>',
+  reload: '<path d="M19.5 12a7.500 7.500 0 1 1-2.200-5.300L19.500 9M19.500 4.500V9H15"/>',
   folder: '<path d="M3 7.5A2 2 0 0 1 5 5.5h4l2 2h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
 };
 export const lineHtml = (k, v, strong = false) => `<div class="line ${strong ? "strong" : ""}"><span>${k}</span><b>${v}</b></div>`;
@@ -61,7 +68,8 @@ export const realPhoto = (url) => !!url && !/placeholder/i.test(url);       // m
 /** Stichwörter aus dem Inserat stehen klein in den Einstellungen: „rohbau“ → „Rohbau“ */
 export const keyword = (w) => (/bedürftig$/.test(w) ? w : w[0].toUpperCase() + w.slice(1));
 /** Zustand des Inserats, wenn es nicht (mehr) in der normalen Liste steht. */
-export const offState = (status) => (status === "active" ? "" : status === "aussortiert" ? "aussortiert" : "nicht mehr verfügbar");
+const OFF = { active: "", aussortiert: "aussortiert", gefiltert: "passt nicht mehr zur Suche", archiv: "passt nicht mehr zur Suche" };
+export const offState = (status) => OFF[status] ?? "nicht mehr verfügbar";
 /** Manche Portale melden nur neue Angebote. Ob ein gemerktes noch online ist, weiß dann niemand sicher, nur wann es zuletzt dabei war. */
 export const lastSeen = (it) => (it.gemerkt && it.status === "active" && Date.now() - new Date(it.last_seen) > 4 * 86400e3 ? `Zuletzt gesehen am ${fmtDay(it.last_seen)}` : "");
 
@@ -75,7 +83,7 @@ export function coverOf(it, nearFrom = 0.8) {
 }
 
 export const shownOffers = new Map();       // Kennung → Angebot, für Klicks auf eine Zeile
-export const names = { sources: {} };       // Portale, füllt app.js
+export const names = { sources: {}, one: "Wohnung", many: "Wohnungen" };          // Portale und wonach gesucht wird, füllt app.js
 export const signed = (v) => `${v < 0 ? "−" : "+"} ${fmtEur(Math.abs(v))}`;
 export const capital = (t) => t[0].toUpperCase() + t.slice(1);
 
@@ -86,7 +94,7 @@ export const rentKind = (qc) => (qc.rent_basis_kind === "ist" ? (qc.rent_own ? "
 export function offersHead(sort) {
   const by = (keys, label, title = "") => { const on = keys.includes(sort); return `<button data-sort="${keys.join(" ")}" class="${on ? "on" : ""} ${sort === "preis_ab" ? "down" : ""}" title="${title || "Danach sortieren"}">${label}</button>`; };
   const hint = "Miete minus Zins, Tilgung und Rücklage";
-  return `<div class="offers-head"><span></span><span>Wohnung</span>${sort ? by(["preis_auf", "preis_ab"], "Preis") : "<span>Preis</span>"}<span>Kaltmiete</span>${sort ? by(["beste"], "Überschuss im Monat", `${hint}. Danach sortieren`) : `<span title="${hint}">Überschuss im Monat</span>`}<span></span></div>`;
+  return `<div class="offers-head"><span></span><span>${names.one}</span>${sort ? by(["preis_auf", "preis_ab"], "Preis") : "<span>Preis</span>"}<span>Kaltmiete</span>${sort ? by(["beste"], "Überschuss im Monat", `${hint}. Danach sortieren`) : `<span title="${hint}">Überschuss im Monat</span>`}<span></span></div>`;
 }
 
 /** Zeile für ein Angebot: Bild, Ort und Titel, Preis, Miete, Ergebnis der Rechnung und die Knöpfe. */

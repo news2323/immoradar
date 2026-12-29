@@ -16,7 +16,7 @@
   <link rel="manifest" href="static/manifest.webmanifest">
   <link rel="apple-touch-icon" href="static/icon-180.png">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230e7a6b'/%3E%3Cpath d='M8 17l8-7 8 7v7a1 1 0 0 1-1 1h-4v-5h-6v5H9a1 1 0 0 1-1-1z' fill='white'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="static/styles.css?v=849beb2382">
+  <link rel="stylesheet" href="static/styles.css?v=3fea5242d4">
 </head>
 <body>
   <header class="bar">
@@ -45,11 +45,13 @@
         <button class="btn" id="inq-check" data-for="anfragen" hidden>Antworten prüfen</button>
         <button class="btn" id="offer-add" data-for="angebote favoriten" title="Angebot hinzufügen" hidden>Hinzufügen</button>
         <button class="btn" id="doc-folder" data-for="unterlagen" hidden>Im Finder öffnen</button>
-        <button class="btn" id="btn-run" data-for="uebersicht angebote quellen">Jetzt suchen</button>
+        <button class="btn" id="btn-run" data-for="uebersicht angebote quellen suche">Jetzt suchen</button>
+        <button class="btn icon-only" id="btn-reload" data-for="uebersicht angebote favoriten anfragen unterlagen" aria-label="Neu laden" title="Neuesten Stand laden" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.500 7.500 0 1 1-2.200-5.300L19.500 9M19.500 4.500V9H15"/></svg></button>
       </div>
     </header>
     <nav class="pills" id="set-tabs" aria-label="Einstellungen" hidden>
       <button class="pill" data-go="bewertung">Bewertung</button>
+      <button class="pill" data-go="suche">Suche</button>
       <button class="pill" data-go="versand">Anfragen</button>
       <button class="pill" data-go="quellen">Portale</button>
       <button class="pill" data-go="claude">Claude</button>
@@ -127,7 +129,8 @@
     </section>
 
     <section id="view-bewertung" class="view" hidden>
-      <form class="tuner" id="tuner" autocomplete="off">
+      <div id="tuner-errors"></div>
+      <form class="tuner" id="tuner" autocomplete="off" novalidate>
         <div class="head"><h2>So wird gerechnet</h2><span class="tuner-state" id="tuner-state"></span></div>
         <div class="presets">
           <div class="pills" id="preset-list"></div>
@@ -137,10 +140,13 @@
           </div>
         </div>
         <div class="tuner-cols">
-          <div class="tuner-grid" id="tuner-grid"></div>
+          <div>
+            <div class="tuner-grid" id="tuner-grid"></div>
+            <div class="actions wrap" id="tuner-actions" hidden><button class="btn btn-primary" disabled>Übernehmen</button><button type="button" class="btn" id="tuner-undo" disabled>Verwerfen</button><span class="hint">Gilt dann für euch beide und für alle Angebote.</span></div>
+          </div>
           <div class="tuner-preview calm" id="tuner-preview"></div>
         </div>
-        <p class="tuner-foot"><a class="more" id="report-link" href="api/report/preview?art=morgen" target="_blank" rel="noopener">Morgenmail mit diesen Werten ansehen</a></p>
+        <p class="tuner-foot" id="tuner-report"><a class="more" id="report-link" href="api/report/preview?art=morgen" target="_blank" rel="noopener">Morgenmail mit diesen Werten ansehen</a></p>
       </form>
       <div class="head"><h2>Grundlagen</h2></div>
       <div class="objects folds">
@@ -153,14 +159,21 @@
           <summary><span class="row-main"><span class="object-title">Vergleichswerte Kaufpreise</span><span class="row-sub wrap">Was Wohnungen und Häuser je m² im Schnitt kosten.</span></span><span class="row-side" id="market-count"></span><span class="chev"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></span></summary>
           <div class="table-wrap"><table class="table" id="market-table"></table></div>
         </details>
-        <details class="object">
-          <summary><span class="row-main"><span class="object-title">Suchprofile</span><span class="row-sub wrap">Wonach auf den Portalen gesucht wird.</span></span><span class="row-side" id="profile-count"></span><span class="chev"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></span></summary>
-          <div id="profiles"></div>
-        </details>
       </div>
     </section>
 
-    <section id="view-versand" class="view" hidden><div class="send" id="send-box"></div></section>
+    <section id="view-suche" class="view" hidden>
+      <div id="search-errors"></div>
+      <form class="send" id="search-form" autocomplete="off">
+        <section class="calm block" id="search-what"></section>
+        <section class="calm block" id="search-where"></section>
+        <section class="calm block" id="search-without"></section>
+        <div class="actions wrap" id="search-foot"></div>
+        <section class="calm block" id="search-portals"></section>
+      </form>
+    </section>
+
+    <section id="view-versand" class="view" hidden><div id="send-errors"></div><div class="send" id="send-box"></div></section>
 
     <section id="view-quellen" class="view" hidden>
       <div class="rows" id="source-grid"></div>
@@ -201,6 +214,6 @@
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="static/app.js?v=849beb2382"></script>
+  <script type="module" src="static/app.js?v=3fea5242d4"></script>
 </body>
 </html>

@@ -1,15 +1,17 @@
 // ImmoRadar Dashboard – ohne Build-Schritt, reines ES-Modul.
 // Derselbe Code läuft am Mac und online; woher die Daten kommen, regelt cloud.js.
-import { $, $$, esc, fmtEur, fmtNum, pct, count, ago, fmtDate, fmtWhen, icon, lineHtml, setHtml, toast, placeOf, realPhoto, keyword, coverOf, isNew, offState, lastSeen, offerHtml, offersHead, shownOffers, names } from "./util.js?v=849beb2382";
-import { CLOUD, api, refresh, macState, person, logout, NeedLogin, showLogin } from "./cloud.js?v=849beb2382";
-import { initPost, loadInquiries, loadDocuments, drawerDocs, inquiryPanel, showInquiry, closeViewer, isWriting } from "./post.js?v=849beb2382";
-import { initCalculator, showCalculator, financePanel, fillCalculator } from "./rechner.js?v=849beb2382";
-import { initDossier, showObject, leaveObject, openObject } from "./auswertung.js?v=849beb2382";
-import { initChat, openChat, chatPlace, chatChanged } from "./chat.js?v=849beb2382";
-import { initLinks, openLink, addOffer } from "./tun.js?v=849beb2382";
-import { initStart, loadStart, renderNumbers, countsOf, topLabel, troubleOf } from "./start.js?v=849beb2382";
+import { $, $$, esc, fmtEur, fmtNum, pct, count, ago, fmtDate, fmtWhen, icon, lineHtml, setHtml, toast, placeOf, realPhoto, keyword, coverOf, isNew, offState, lastSeen, offerHtml, offersHead, shownOffers, names } from "./util.js?v=3fea5242d4";
+import { CLOUD, api, refresh, macState, settingsPending, person, logout, NeedLogin, showLogin } from "./cloud.js?v=3fea5242d4";
+import { initPost, loadInquiries, loadDocuments, drawerDocs, inquiryPanel, showInquiry, closeViewer, isWriting } from "./post.js?v=3fea5242d4";
+import { initCalculator, showCalculator, financePanel, fillCalculator } from "./rechner.js?v=3fea5242d4";
+import { initDossier, showObject, leaveObject, openObject } from "./auswertung.js?v=3fea5242d4";
+import { initChat, openChat, chatPlace, chatChanged } from "./chat.js?v=3fea5242d4";
+import { initLinks, openLink, addOffer } from "./tun.js?v=3fea5242d4";
+import { initRules, loadCalc, loadSearch, applySetting } from "./regeln.js?v=3fea5242d4";
+import { initSend, loadSend } from "./send.js?v=3fea5242d4";
+import { initStart, loadStart, renderNumbers, countsOf, topLabel, troubleOf } from "./start.js?v=3fea5242d4";
 
-let online = null, send = null, claude = null;          // Einstellungen „Online-Zugang“, „Anfragen“ und „Claude“, gibt es nur am Mac
+let online = null, claude = null;       // Einstellungen „Online-Zugang“ und „Claude“, gibt es nur am Mac
 let first = null;                       // die ersten Zahlen; bis sie da sind, stehen Platzhalter auf der Seite
 
 const NO_FILTERS = { q: "", group: "", property_type: "", source: "", rented: "", price_max: "", area_min: "" };
@@ -44,9 +46,10 @@ const VIEWS = {
   rechner: { title: "Rechner", section: "rechner", sub: "Was die Finanzierung im Monat kostet" },
   anfragen: { title: "Anfragen", section: "anfragen" },
   unterlagen: { title: "Unterlagen", section: "unterlagen" },
-  bewertung: { title: "Einstellungen", section: "bewertung", set: true, sub: CLOUD ? "Ändern lassen sie sich am Mac" : "" },
+  bewertung: { title: "Einstellungen", section: "bewertung", set: true },
+  suche: { title: "Einstellungen", section: "suche", set: true },
+  versand: { title: "Einstellungen", section: "versand", set: true },
   quellen: { title: "Einstellungen", section: "quellen", set: true },
-  versand: { title: "Einstellungen", section: "versand", set: true, local: true },
   claude: { title: "Einstellungen", section: "claude", set: true, local: true },
   online: { title: "Einstellungen", section: "online", set: true, local: true },
 };
@@ -101,10 +104,11 @@ function setView(view, uid = null) {
   else if (view === "anfragen") loadInquiries().catch(problem);
   else if (view === "unterlagen") showDocuments().catch(problem);
   else if (view === "online") online.loadOnline(() => state.view === "online").catch(problem);
-  else if (view === "versand") send.loadSend(() => state.view === "versand").catch(problem);
+  else if (view === "versand") loadSend(() => state.view === "versand").catch(problem);
   else if (view === "claude") claude.loadClaude(() => state.view === "claude").catch(problem);
   else if (view === "quellen") { renderSources(); loadRuns(); }
-  else if (view === "bewertung") renderRules();
+  else if (view === "bewertung") loadCalc().catch(problem);
+  else if (view === "suche") loadSearch().catch(problem);
   history.replaceState(null, "", `#${view}${uid ? `/${encodeURIComponent(uid)}` : ""}`);
   chatPlace();
 }
@@ -144,14 +148,14 @@ async function changed(uids) {
   if (state.open && (uids.has(state.open) || uids.has("")) && document.activeElement?.id !== "notes") openDrawer(state.open, state.trail);
   if (VIEWS[state.view].section === "angebote") loadListings(true);
   else if (state.view === "rechner" || state.view === "claude" || isWriting()) return;
-  else if (state.view === "bewertung") renderRules();
   else await showLatest();
 }
 
 async function showStart() {
   await first;
   const s = state.stats;
-  state.subs.uebersicht = s.top ? `${s.top === 1 ? "Eine Wohnung rechnet" : `${s.top} Wohnungen rechnen`} sich.` : s.near ? `Gerade rechnet sich keine Wohnung, ${s.near} ${s.near === 1 ? "ist" : "sind"} knapp dran.` : "Gerade rechnet sich keine Wohnung.";
+  const flat = names.one === "Wohnung", none = `Gerade rechnet sich ${flat ? "keine Wohnung" : "kein Angebot"}`;
+  state.subs.uebersicht = s.top ? `${s.top === 1 ? `${flat ? "Eine Wohnung" : "Ein Angebot"} rechnet` : `${s.top} ${names.many} rechnen`} sich.` : s.near ? `${none}, ${s.near} ${s.near === 1 ? "ist" : "sind"} knapp dran.` : `${none}.`;
   if (state.view === "uebersicht") showTitle();
   const me = await loadStart(s, state.status);
   if (me && me !== remembered.get("immo_ich")) { remembered.set("immo_ich", me); if (state.view === "uebersicht") showTitle(); }
@@ -163,8 +167,7 @@ function renderCounts() {
   if (!s) return;
   $("#nav-replies").hidden = !s.unseen_replies;
   $("#nav-replies").textContent = s.unseen_replies || "";
-  const places = [...new Set((state.config?.profiles || []).filter((p) => p.active !== false).flatMap((p) => (p.filters?.region?.points || []).map((x) => x.name)))];
-  setSub("angebote", `${count(s.active, "Wohnung", "Wohnungen")}${places.length ? ` rund um ${places.join(" und ")}` : ""}.`);
+  setSub("angebote", `${count(s.active, names.one, names.many)}${state.config?.gebiet ? ` rund um ${state.config.gebiet}` : ""}.`);
   setSub("favoriten", s.favorites ? `${count(s.favorites, "Angebot, das", "Angebote, die")} ihr euch gemerkt habt.` : "Hier steht, was ihr euch merkt.");
   renderNumbers(s);
   renderGroups();
@@ -175,7 +178,7 @@ function renderGroups() {
   if (!s) return;
   const n = countsOf(s);
   const groups = [["", "Alle", s.active], ["top", topLabel(s), n.top], ["near", "Knapp dran", n.near], ["new", "Neu", n.new], ["dropped", "Preis gesenkt", n.dropped]];
-  if (!CLOUD && s.out) groups.push(["out", "Aussortiert", s.out]);
+  if (s.out) groups.push(["out", "Aussortiert", s.out]);
   setHtml($("#f-group"), groups.map(([key, label, k]) => `<button class="pill ${state.filters.group === key ? "on" : ""} ${key === "out" ? "apart" : ""}" data-group="${key}" aria-pressed="${state.filters.group === key}">${label}<small>${(k ?? 0).toLocaleString("de-DE")}</small></button>`).join(""));
 }
 
@@ -220,7 +223,7 @@ async function loadListings(reset = false) {
 
 function renderList() {
   const list = $("#list"), f = state.filters, more = MORE.filter((k) => f[k]).length;
-  $("#result-meta").textContent = `${count(state.total, "Wohnung passt", "Wohnungen passen")} dazu`;
+  $("#result-meta").textContent = `${count(state.total, `${names.one} passt`, `${names.many} passen`)} dazu`;
   $("#f-count").hidden = !more;
   $("#f-count").textContent = more || "";
   $$(".filter-more .field").forEach((el) => el.classList.toggle("set", !!$("input, select", el).value));
@@ -229,7 +232,7 @@ function renderList() {
   $(".list-head").hidden = !state.items.length || (!more && !f.q);
   if (state.items.length) { list.innerHTML = offersHead(f.sort) + state.items.map((it) => offerHtml(it, nearFrom())).join(""); return; }
   list.innerHTML = state.view === "favoriten" ? `<div class="empty"><h3>Noch nichts gemerkt</h3>Tippe bei einem Angebot auf den Stern. Dann steht es hier, und die Anfrage an den Anbieter liegt als Entwurf bereit.</div>`
-    : state.status?.running && !state.stats?.active ? `<div class="empty"><h3>Suche läuft …</h3>Die ersten Angebote erscheinen in wenigen Minuten.</div>`
+    : state.status?.running && !state.stats?.active ? `<div class="empty"><h3>Suche läuft …</h3>Die ersten Angebote erscheinen nach und nach.</div>`
     : `<div class="empty"><h3>Nichts gefunden</h3>Mit dieser Auswahl gibt es gerade kein Angebot.<br><button class="btn" data-reset>Alle Angebote zeigen</button></div>`;
 }
 
@@ -292,7 +295,7 @@ function updateCard(uid) {
   state.total -= 1;
   if (!state.items.length) { renderList(); return; }
   cards.forEach((c) => c.remove());
-  $("#result-meta").textContent = `${count(state.total, "Wohnung passt", "Wohnungen passen")} dazu`;
+  $("#result-meta").textContent = `${count(state.total, `${names.one} passt`, `${names.many} passen`)} dazu`;
 }
 
 // ------------------------------------------------------------------- Details
@@ -530,7 +533,7 @@ function drawerHtml(it) {
         <div class="sum-price"><b>${fmtEur(it.price)}</b>${it.price_note ? `<span>${esc(it.price_note)}</span>` : ""}</div>
         <div class="figures">${figures.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join("")}</div>
         <div class="mine" id="mine">${mineHtml(it)}</div>
-        ${it.out_reason ? `<div class="caution out-note"><span><b>${out ? "Aussortiert" : "Vorsicht"}:</b> ${esc(it.out_reason)}</span>${CLOUD || (!out && it.gemerkt) ? "" : `<button class="btn small" id="btn-keep">${out ? "Doch behalten" : "Wieder aussortieren"}</button>`}</div>` : ""}
+        ${it.out_reason ? `<div class="caution out-note"><span><b>${out ? "Aussortiert" : "Vorsicht"}:</b> ${esc(it.out_reason)}</span>${!out && it.gemerkt ? "" : `<button class="btn small" id="btn-keep">${out ? "Doch behalten" : "Wieder aussortieren"}</button>`}</div>` : ""}
       </div>
     </div>
     <div class="sheet-cols">
@@ -626,145 +629,12 @@ async function loadRuns() {
     <tbody>${rows || '<tr><td colspan="7">Noch keine Suchläufe.</td></tr>'}</tbody>`;
 }
 
-// ----------------------------------------------------------- Rechnung einstellen
-const fmtField = (f, v) => {
-  const x = v * f.scale;
-  return Number.isInteger(f.step) ? String(Math.round(x)) : x.toFixed(1);
-};
-
-async function renderTuner() {
-  const b = await api("/api/bewertung");
-  state.bewertung = b;
-  $("#tuner-grid").innerHTML = b.felder.map((f) => {
-    const changed = Math.abs(b.werte[f.key] - b.reel[f.key]) > 1e-9;
-    return `<label class="tune ${changed ? "changed" : ""}" data-key="${f.key}">
-      <span class="tune-text"><span class="tune-label">${esc(f.label)}</span><span class="tune-help">${esc(f.help)}</span></span>
-      <span class="tune-input"><input type="number" inputmode="decimal" name="${f.key}" min="${f.min}" max="${f.max}" step="${f.step}"
-        value="${fmtField(f, b.werte[f.key])}"><em>${esc(f.unit)}</em></span>
-    </label>`;
-  }).join("");
-  tunerPreview();
-  renderPresets(b);
-  if (CLOUD) $$("#tuner input, #tuner button").forEach((el) => (el.disabled = true));
-}
-
-function renderPresets(b) {
-  $("#preset-list").innerHTML = b.filter.map((p) => `
-    <span class="preset ${b.aktiv === p.name ? "on" : ""}">
-      <button type="button" class="preset-apply" data-name="${esc(p.name)}" aria-pressed="${b.aktiv === p.name}">${esc(p.name)}</button>
-      ${p.fest ? "" : `<button type="button" class="preset-del" data-name="${esc(p.name)}" aria-label="Filter löschen" title="Filter löschen">${icon("close")}</button>`}
-    </span>`).join("");
-  $("#tuner-state").textContent = b.aktiv ? "" : "Eigene Werte, nicht gespeichert";
-}
-
-function tunerValues() {
-  const out = {};
-  for (const f of state.bewertung.felder) {
-    const raw = $(`#tuner-grid input[name="${f.key}"]`).value.replace(",", ".");
-    const v = Number(raw);
-    if (raw === "" || Number.isNaN(v) || v < f.min || v > f.max) return null;
-    out[f.key] = v / f.scale;
-  }
-  return out;
-}
-
-function tunerPreview() {
-  const w = tunerValues() || state.bewertung.werte;
-  const price = 300000, area = 70;
-  const neg = price * (1 - w.verhandlung), zins = neg * w.zins / 12, tilg = neg * w.tilgung / 12;
-  const rate = zins + tilg, res = area * w.ruecklage_eur_qm_monat;
-  const need = (rate + res) / (1 - w.mietausfall);
-  $("#tuner-preview").innerHTML = `<b>Beispiel: Wohnung für ${fmtEur(price)} mit ${area} m²</b>
-    ${lineHtml("Preis nach Verhandlung", fmtEur(neg))}${lineHtml("Zins", `${fmtEur(zins)} / Mon.`)}${lineHtml("Tilgung", `${fmtEur(tilg)} / Mon.`)}${lineHtml("Rücklage", `${fmtEur(res)} / Mon.`)}
-    ${lineHtml("Kosten im Monat", fmtEur(rate + res), true)}${lineHtml(`Nötige Kaltmiete<small>mit Mietausfallwagnis, ${fmtNum(need / area)} €/m²</small>`, fmtEur(need), true)}`;
-}
-
-let tunerTimer;
-function bindTuner() {
-  if (CLOUD) { $("#tuner").classList.add("readonly"); return; }        // online nur ansehen
-  $("#tuner-grid").addEventListener("input", (e) => {
-    const label = e.target.closest(".tune");
-    const vals = tunerValues();
-    label?.classList.toggle("invalid", !vals && !!e.target.value);
-    tunerPreview();
-    clearTimeout(tunerTimer);
-    if (!vals) return;
-    $("#tuner-state").textContent = "Wird neu bewertet …";
-    tunerTimer = setTimeout(async () => {
-      try {
-        const r = await api("/api/bewertung", { method: "PUT", body: JSON.stringify({ werte: vals }) });
-        afterTuner(r, "Neu bewertet");
-      } catch (err) { toast(err.message); }
-    }, 700);
-  });
-  $("#preset-list").addEventListener("click", async (e) => {
-    const del = e.target.closest(".preset-del");
-    const apply = e.target.closest(".preset-apply");
-    if (del) {
-      if (!confirm(`Filter „${del.dataset.name}“ löschen?`)) return;
-      state.bewertung = await api(`/api/bewertung/filter/${encodeURIComponent(del.dataset.name)}`, { method: "DELETE" });
-      renderPresets(state.bewertung);
-      toast("Filter gelöscht");
-    } else if (apply) {
-      const p = state.bewertung.filter.find((x) => x.name === apply.dataset.name);
-      const r = await api("/api/bewertung", { method: "PUT", body: JSON.stringify({ werte: p.werte }) });
-      afterTuner(r, `Filter „${p.name}“ aktiv`);
-    }
-  });
-  $("#preset-save").addEventListener("click", async () => {
-    const name = $("#preset-name").value.trim();
-    if (!name) { $("#preset-name").focus(); toast("Bitte einen Namen eingeben"); return; }
-    try {
-      state.bewertung = await api("/api/bewertung/filter", { method: "POST", body: JSON.stringify({ name }) });
-      $("#preset-name").value = "";
-      renderPresets(state.bewertung);
-      toast(`Filter „${name}“ gespeichert`);
-    } catch (err) { toast(err.message); }
-  });
-  $("#preset-name").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("#preset-save").click(); } });
-}
-
-async function afterTuner(r, msg) {
-  state.stats = r.stats;
-  renderCounts();
-  state.bewertung = r;
-  const s = r.stats;
-  toast(`${msg}: Rechnung geht bei ${s.top} auf, ${s.near} knapp dran`);
-  await renderTuner();
-}
-
-async function renderRules() {
-  renderTuner();
-  const cfg = await api("/api/config");
-  state.config = cfg;
-  $("#rent-count").textContent = count((cfg.rents || []).length, "Stadt", "Städte");
-  $("#market-count").textContent = count(new Set(cfg.market.map((m) => m.city)).size, "Ort", "Orte");
-  $("#profile-count").textContent = `${cfg.profiles.filter((p) => p.active !== false).length} aktiv`;
-  $("#market-table").innerHTML = `<thead><tr><th>Ort</th><th>Objektgruppe</th><th class="num">Ø €/m²</th><th class="num">Spanne</th><th class="num">Trend 1 J.</th><th>Quelle</th></tr></thead><tbody>${
-    cfg.market.map((m) => `<tr><td>${esc(m.city)}</td><td>${esc(m.property_group === "wohnung" ? "Wohnungen" : "Häuser")}</td><td class="num">${fmtEur(m.price_sqm)}</td>
-      <td class="num">${fmtEur(m.price_low)} – ${fmtEur(m.price_high)}</td><td class="num">${m.trend_1y == null ? "–" : `${m.trend_1y > 0 ? "+" : ""}${fmtNum(m.trend_1y)} %`}</td><td>${esc(m.source)}</td></tr>`).join("")
-    || '<tr><td colspan="6">Noch keine Marktdaten. Sie kommen mit dem ersten Abruf von Immowelt.</td></tr>'}</tbody>`;
-  const num2 = (v) => v.toFixed(2).replace(".", ",");
-  $("#rent-table").innerHTML = `<thead><tr><th>Stadt</th><th class="num">Baujahr 1965</th><th class="num">Baujahr 1985</th><th class="num">Baujahr 2018</th><th>Gültig ab</th><th>Quelle</th></tr></thead><tbody>${
-    (cfg.rents || []).map((m) => `<tr><td>${esc(m.city)}</td><td class="num">${num2(m.alt)} €</td><td class="num">${num2(m.mittel)} €</td><td class="num">${num2(m.neu)} €</td>
-      <td>${m.gueltig_ab ? new Date(m.gueltig_ab).toLocaleDateString("de-DE") : "–"}</td><td><a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.titel)}</a></td></tr>`).join("")}</tbody>`;
-  $("#profiles").innerHTML = cfg.profiles.map((p) => {
-    const f = p.filters || {};
-    const reg = f.region ? `${(f.region.points || []).map((x) => x.name).join(" – ")} +${f.region.radius_km} km${(f.region.points || []).length > 1 ? " (inkl. dazwischen)" : ""}` : "";
-    const fl = [reg, f.price_min && `ab ${fmtEur(f.price_min)}`, f.price_max && `bis ${fmtEur(f.price_max)}`, f.living_area_min && `ab ${f.living_area_min} m²`,
-      (f.property_types || []).map(typeLabel).join(", ")].filter(Boolean).join(" · ");
-    const urls = Object.entries(p.sources || {}).flatMap(([k, list]) => (list || []).map((u) => `<li><b>${esc(sourceLabel(k))}:</b> ${esc(u)}</li>`)).join("");
-    return `<div class="row source"><span class="row-main"><span class="row-title">${esc(p.name || p.id)}</span><span class="row-sub wrap">${esc(fl)}${(f.exclude_keywords || []).length ? ` · ohne: ${esc(f.exclude_keywords.join(", "))}` : ""}</span>
-      ${urls ? `<details class="fold"><summary>Suchadressen${icon("chevron")}</summary><ul>${urls}</ul></details>` : ""}</span><span class="status ${p.active === false ? "idle" : "ok"}">${p.active === false ? "Pausiert" : "Aktiv"}</span></div>`;
-  }).join("");
-}
-
 // ------------------------------------------------------------------- Stand
 function statusLine() {
   const st = state.status, lr = st.last_run, bad = st.sources.filter((s) => ["blockiert", "fehler", "nicht erlaubt"].includes(s.last?.status));
   if (CLOUD) {
     const mac = macState();
-    return mac.on ? ["ok", "Mac ist an"] : ["warn", `Mac ist aus, Stand ${ago(mac.last)}`];
+    return !mac.on ? ["warn", `Mac ist aus, Stand ${ago(mac.last)}`] : st.running ? ["busy", st.startet ? "Suche startet …" : "Suche läuft …"] : ["ok", "Mac ist an"];
   }
   if (st.running) return ["busy", "Suche läuft …"];
   if (!lr) return ["idle", "Noch keine Suche"];
@@ -779,10 +649,8 @@ const statusRows = () => {
 function renderStatus() {
   const st = state.status;
   if (!st) return;
-  if (!CLOUD) {
-    $("#btn-run").disabled = st.running;
-    $("#btn-run").textContent = st.running ? "Suche läuft …" : "Jetzt suchen";
-  }
+  $("#btn-run").disabled = st.running;
+  $("#btn-run").textContent = st.startet ? "Suche startet …" : st.running ? "Suche läuft …" : "Jetzt suchen";
   const [cls, text] = statusLine();
   $("#gear").classList.toggle("warn", !CLOUD && cls === "warn");
   setHtml($("#foot"), `<span class="status ${cls}">${esc(text)}</span>${statusRows().map(([k, v]) => `<span>${k} ${v}</span>`).join("")}
@@ -808,6 +676,28 @@ async function refreshStatus() {
 async function refreshStats() {
   state.stats = await api("/api/stats");
   renderCounts();
+}
+
+let following = false;
+/** Online: nach einer Änderung an den Einstellungen öfter nachsehen, bis der Mac sie ausgeführt hat. */
+async function follow() {
+  if (!CLOUD || following || !macState().on) return;
+  following = true;
+  for (const s of [6, 8, 10, 12, 15, 15, 20, 20]) {
+    await new Promise((r) => setTimeout(r, s * 1000));
+    try { if (await refresh()) await showLatest(); } catch (_) { /* nächster Versuch folgt */ }
+    if (!settingsPending()) break;
+  }
+  following = false;
+}
+
+/** Portale, Mietspiegel und wonach gesucht wird. Ändert sich, wenn jemand die Suche ändert. */
+async function loadConfig() {
+  const cfg = state.config = await api("/api/config"), types = new Set(cfg.profiles.filter((p) => p.active !== false).flatMap((p) => p.filters?.property_types || Object.keys(cfg.property_types)));
+  Object.assign(names, { sources: cfg.sources }, types.size === 1 && types.has("wohnung") ? { one: "Wohnung", many: "Wohnungen" } : { one: "Angebot", many: "Angebote" });
+  $("#f-type-label").hidden = types.size === 1 && !state.filters.property_type;        // wird nur eine Art gesucht, gibt es nichts auszuwählen
+  renderCounts();
+  return cfg;
 }
 
 // --------------------------------------------------------------------- Start
@@ -857,26 +747,24 @@ function bindOffers(root) {
 async function init() {
   first = Promise.all([refreshStatus(), refreshStats()]);
   first.catch(() => { /* wird unten gemeldet */ });
-  state.config = await api("/api/config");
-  names.sources = state.config.sources;
-  const types = new Set(state.config.profiles.flatMap((p) => p.filters?.property_types || []));
-  $("#f-type-label").hidden = types.size === 1;        // wird nur eine Art gesucht, gibt es nichts auszuwählen
+  await loadConfig();
   $("#f-type").insertAdjacentHTML("beforeend", Object.entries(state.config.property_types).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join(""));
   $("#f-source").insertAdjacentHTML("beforeend", Object.entries(state.config.sources).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join(""));
   bindFilters();
   bindOffers($("#list"));
   bindOffers($("#start-offers"));
-  bindTuner();
   const openObjectPage = (uid) => { closeDrawer(); setView("unterlagen", uid); };
   initPost({ openDrawer, closeDrawer, refreshStats, setView, setSub, showObject: openObjectPage });
   initDossier({ openDrawer, refreshStats, setView, chatPlace, openChat });
   initCalculator({ closeDrawer, setView });
   initStart({ showGroup, reload: () => { refreshStats(); showStart().catch(problem); } });
+  initRules({ loadConfig, follow: () => { follow(); }, setStats: (s) => { state.stats = s; renderCounts(); }, nextRun: () => state.status?.next_run });
+  initSend({ follow });
   if (CLOUD) $$("#set-tabs .pill").filter((b) => VIEWS[b.dataset.go].local).forEach((b) => b.remove());
   else {
-    [online, send, claude] = await Promise.all([import("./online.js"), import("./send.js"), import("./claude.js")]);
+    $("#btn-reload").remove();          // am Mac erscheint alles von selbst
+    [online, claude] = await Promise.all([import("./online.js"), import("./claude.js")]);
     online.initOnline();
-    send.initSend();
     claude.initClaude({ chatChanged });
   }
   const go = { openDrawer, showInquiry, showFiltered, showObject: openObjectPage, fillCalculator: (values) => fillCalculator(values).then(() => setView("rechner")).catch(problem) };
@@ -885,7 +773,8 @@ async function init() {
   initLinks({ ...go, added: after,
     mark: async (it, change) => { await mark(it.uid, change, mineOf(it)); after(it.uid); },
     note: async (it, notes) => { await api(`/api/listings/${encodeURIComponent(it.uid)}`, { method: "PATCH", body: JSON.stringify({ notes }) }); toast("Notiz gespeichert"); after(it.uid); },
-    saveOwn: async (it, werte) => { state.open = it.uid; await saveOwn(it.uid, werte); } });
+    saveOwn: async (it, werte) => { state.open = it.uid; await saveOwn(it.uid, werte); },
+    saveSetting: async (what, werte) => { await applySetting(what, werte); setView(what); } });
   $("#offer-add").addEventListener("click", () => addOffer());
   document.addEventListener("click", (e) => {
     const go = e.target.closest("[data-go]")?.dataset.go;
@@ -899,20 +788,20 @@ async function init() {
     if (e.key === "Escape") { if (!closeViewer()) closeDrawer(); }
     else if (["ArrowLeft", "ArrowRight"].includes(e.key) && !e.metaKey && !e.altKey && $("#viewer").hidden && !e.target.closest?.("input, textarea, select, .gallery")) step(e.key === "ArrowRight" ? 1 : -1);
   });
-  if (CLOUD) {
-    // Gesucht wird am Mac, jeden Morgen; der Knopf holt nur den neuesten Stand
-    $("#btn-run").textContent = "Neu laden";
-    $("#btn-run").dataset.for = "uebersicht angebote favoriten anfragen unterlagen quellen";
-    $("#btn-run").addEventListener("click", async (e) => {
-      const btn = e.currentTarget;
-      btn.disabled = true;
-      try { await refresh(); await showLatest(); toast("Neuester Stand geladen"); } catch (err) { problem(err); }
-      btn.disabled = false;
-    });
-  } else $("#btn-run").addEventListener("click", async () => {
-    const r = await api("/api/runs", { method: "POST" });
-    toast(r.started ? "Suche gestartet, das dauert ein paar Minuten" : r.message);
-    state.wasRunning = true;
+  $("#btn-reload")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try { await refresh(); await showLatest(); toast("Neuester Stand geladen"); } catch (err) { problem(err); }
+    btn.disabled = false;
+  });
+  $("#btn-run").addEventListener("click", async (e) => {
+    e.currentTarget.disabled = true;
+    try {
+      const r = await api("/api/runs", { method: "POST" });
+      toast(!r.started ? r.message : !r.ausstehend ? "Suche gestartet, das dauert etwa eine halbe Stunde" : macState().on ? "Die Suche startet gleich und dauert etwa eine halbe Stunde" : "Die Suche startet, sobald der Mac wieder an ist", 4000);
+      state.wasRunning = true;
+      follow();
+    } catch (err) { problem(err); }
     refreshStatus();
   });
   goHash();
@@ -931,14 +820,18 @@ async function init() {
 // Neuen Stand anzeigen, ohne jemanden beim Schreiben, Lesen oder Blättern zu stören
 async function showLatest() {
   await Promise.all([refreshStatus(), refreshStats()]);
+  await loadConfig();
   if (state.view === "uebersicht") await showStart();
+  if (state.view === "bewertung") await loadCalc();
+  if (state.view === "suche") await loadSearch();
+  if (state.view === "versand" && CLOUD) await loadSend();
   if (state.view === "anfragen" && !isWriting()) await loadInquiries(false);
   if (state.view === "unterlagen" && !$("#doc-page .doc-add input:disabled")) await showDocuments();
 }
 
 // Am Mac: neue Antworten und Änderungen aus dem Online-Dashboard erscheinen von selbst
 async function watchLocal() {
-  if (document.hidden || !["uebersicht", "anfragen", "unterlagen"].includes(state.view)) return;
+  if (document.hidden || !["uebersicht", "anfragen", "unterlagen", "bewertung", "suche"].includes(state.view)) return;
   try { await showLatest(); } catch (_) { /* nächster Versuch folgt */ }
 }
 

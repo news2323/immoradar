@@ -1,6 +1,6 @@
 // E-Mails und Unterlagen: Seiten „Anfragen“ (Entwürfe und Gesendetes) und „Unterlagen“, Dateiansicht, beides auch im Angebot.
-import { $, $$, esc, fmtEur, fmtNum, fmtDay, fmtSize, fmtWhen, ago, count, icon, chevron, isNew, setHtml, toast, randomId, wakeHelper, offState } from "./util.js?v=849beb2382";
-import { CLOUD, api, macState, uploadFile, fileUrl } from "./cloud.js?v=849beb2382";
+import { $, $$, esc, fmtEur, fmtNum, fmtDay, fmtSize, fmtWhen, ago, count, icon, chevron, isNew, setHtml, toast, randomId, wakeHelper, offState } from "./util.js?v=3fea5242d4";
+import { CLOUD, api, macState, uploadFile, fileUrl } from "./cloud.js?v=3fea5242d4";
 
 let app = {};           // Funktionen aus app.js: openDrawer, closeDrawer, refreshStats, setView, setSub
 const later = () => (CLOUD ? (macState().on ? "Wird in den nächsten Minuten übernommen" : "Wird übernommen, sobald der Mac wieder an ist") : "Gespeichert");
@@ -138,6 +138,14 @@ const MSG_KIND = { antwort: "Antwort", automatisch: "Automatische Antwort", unzu
 const inq = { items: [], entwuerfe: [], filter: "", open: null, tab: "mails", replies: new Map(), edits: new Map(), ids: new Map(), hidden: [] };
 try { inq.hidden = JSON.parse(localStorage.getItem("immo_fehler_weg") || "[]"); } catch (_) { /* egal */ }
 export const openErrors = (errors) => (errors || []).filter((f) => !inq.hidden.includes(f.id));
+/** Zu welcher Seite eine fehlgeschlagene Änderung gehört. */
+export const errorPage = (f) => ({ bewertung: "bewertung", suche: "suche", suchlauf: "suche", kontakt: "versand" }[f.art] || "anfragen");
+const errorsHtml = (errors) => errors.map((f) => `<div class="notice err"><span><b>Nicht ausgeführt${f.person ? ` (${esc(f.person)}, ${ago(f.at)})` : ""}:</b> ${esc(f.note)}${f.title ? ` – ${esc(f.title)}` : ""}</span><button class="btn small" data-hide="${esc(f.id)}">Verstanden</button></div>`).join("");
+/** Für die Einstellungen: was dort nicht geklappt hat. */
+export async function showErrors(box, ...kinds) {
+  const { fehler } = await api("/api/inquiries");
+  setHtml(box, errorsHtml(openErrors(fehler).filter((f) => kinds.includes(f.art))));
+}
 const wide = () => $(".main").clientWidth > 1000;      // Liste und Inhalt nebeneinander, wie in styles.css
 
 let shown = "";
@@ -448,7 +456,7 @@ function renderInquiries() {
   $("#inq-filter").hidden = !ready && !inq.items.length;
   setHtml($("#inq-filter"), pills.map(([k, l, x]) => `<button class="pill ${inq.filter === k ? "on" : ""}" data-filter="${k}" aria-pressed="${inq.filter === k}">${l}<small>${x}</small></button>`).join(""));
   app.setSub("anfragen", inquirySummary(inq));
-  setHtml($("#inq-errors"), openErrors(inq.fehler).map((f) => `<div class="notice err"><span><b>Nicht ausgeführt${f.person ? ` (${esc(f.person)}, ${ago(f.at)})` : ""}:</b> ${esc(f.note)}${f.title ? ` – ${esc(f.title)}` : ""}</span><button class="btn small" data-hide="${esc(f.id)}">Verstanden</button></div>`).join(""));
+  setHtml($("#inq-errors"), errorsHtml(openErrors(inq.fehler).filter((f) => errorPage(f) === "anfragen")));
   const uids = shownUids();
   $("#post").classList.toggle("none", !uids.length);
   if (!uids.includes(inq.open)) inq.open = null;
@@ -638,13 +646,12 @@ export function initPost(functions) {
     const f = e.target.closest("[data-filter]")?.dataset.filter;
     if (f) { Object.assign(inq, { filter: f, open: wide() ? inq.open : null }); renderInquiries(); }
   });
-  $("#inq-errors").addEventListener("click", (e) => {
+  $(".main").addEventListener("click", (e) => {
     const id = e.target.dataset.hide;
     if (!id) return;
-    e.stopPropagation();
     inq.hidden = [...inq.hidden, id].slice(-100);
     localStorage.setItem("immo_fehler_weg", JSON.stringify(inq.hidden));
-    renderInquiries();
+    e.target.closest(".notice").remove();
   });
   $("#inq-list").addEventListener("click", (e) => { const uid = uidOf(e); if (uid) openInquiry(uid); });
   const box = $("#inq-detail");

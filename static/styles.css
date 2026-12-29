@@ -81,6 +81,8 @@ h1 .soft { margin-left: 8px; color: var(--text-2); font-size: 15px; font-weight:
 .btn:hover { background: var(--soft-3); text-decoration: none; }
 .btn-primary { background: var(--blue); color: #fff; }
 .btn-primary:hover { background: var(--blue-2); }
+.btn.icon-only { width: 36px; padding: 0; }
+.btn.icon-only svg { width: 18px; height: 18px; }
 .btn.small { min-height: 30px; padding: 0 12px; border-radius: 8px; font-size: 13.5px; }
 .btn[disabled] { opacity: .5; }
 .calm .btn:not(.btn-primary), .mail .btn:not(.btn-primary) { background: #fff; }
@@ -580,7 +582,8 @@ button.file-chip:hover { color: var(--link); }
 .folds .row:first-child { border-top: 0; }
 
 /* ------------------------------------------------------------- Bewertung */
-.tuner .head { margin-top: 0; }
+.tuner .head { flex-wrap: wrap; gap: 2px 20px; margin-top: 0; }
+#tuner-actions { padding-top: 14px; border-top: 1px solid var(--line); }
 .tuner-state { color: var(--text-2); }
 .presets { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px; margin-bottom: 16px; }
 .preset { display: inline-flex; align-items: center; height: 32px; border-radius: 8px; background: var(--soft); font-size: 14px; overflow: hidden; }
@@ -605,9 +608,27 @@ button.file-chip:hover { color: var(--link); }
 .tuner-preview { position: sticky; top: 66px; }
 .tuner-preview > b { display: block; margin-bottom: 8px; font-size: 17px; font-weight: 600; line-height: 1.3; letter-spacing: -.013em; }
 .tuner-foot { margin-top: 16px; }
-.tuner.readonly .preset-save, .tuner.readonly .preset-del, .tuner.readonly .tuner-foot { display: none; }
-.tuner.readonly .preset-apply { padding-right: 13px; }
-.tuner.readonly :disabled { opacity: 1; }
+
+/* ---------------------------------------------------------------- Suche */
+#search-form .pills { margin-top: 14px; }
+.calm .pill:not(.on) { background: #fff; }
+.calm .pill:not(.on):hover { background: var(--soft-2); }
+.fields.pairs { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.fields.pairs label { grid-column: span 1; }
+.fields.pairs label.invalid input { border-color: var(--red); }
+#search-where .fields.pairs label { grid-column: span 2; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.chip { display: inline-flex; align-items: center; max-width: 100%; height: 34px; border-radius: 9px; background: #fff; }
+.chip > span { overflow: hidden; padding-left: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.chip small { margin-left: 7px; color: var(--text-2); font-size: 13px; }
+.chip button { display: grid; flex: none; place-items: center; width: 34px; height: 100%; color: var(--text-2); }
+.chip button:hover { color: var(--red); }
+.chip svg { width: 13px; height: 13px; stroke-width: 2.2; }
+.adder { display: flex; gap: 10px; max-width: 420px; margin-top: 12px; }
+.adder input { flex: 1; min-width: 0; }
+#search-foot { padding: 4px 0 8px; }
+#search-foot .hint { flex: 1 1 320px; }
+#search-portals li a { overflow-wrap: anywhere; }
 
 /* -------------------------------------------------------------- Rechner */
 .finance { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 44px; align-items: start; }
@@ -877,6 +898,8 @@ button.file-chip:hover { color: var(--link); }
   .dialog .fields label.third, .dialog .fields label.most { grid-column: span 3; }
   .fields label.narrow { grid-column: span 2; }
   .fields label.town { grid-column: span 4; }
+  .fields.pairs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fields.pairs label { grid-column: span 1; }
   .block-head:has(> .status) { flex-wrap: wrap; gap: 4px 24px; }
 }
 @media (max-width: 560px) {

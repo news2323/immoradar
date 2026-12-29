@@ -1,7 +1,7 @@
 // Startseite „Übersicht“: vier Zahlen, was zu erledigen ist, die besten Angebote, Stand der Anfragen, neueste Unterlagen.
-import { $, esc, count, ago, setHtml, offerHtml, offersHead, chevron } from "./util.js?v=849beb2382";
-import { api } from "./cloud.js?v=849beb2382";
-import { INQ, lastOf, inquirySummary, documentSummary, openErrors, remember, bindDocs, docIcon, kindLabel, showInquiry, showDrafts, useKinds } from "./post.js?v=849beb2382";
+import { $, esc, count, ago, setHtml, offerHtml, offersHead, chevron } from "./util.js?v=3fea5242d4";
+import { api } from "./cloud.js?v=3fea5242d4";
+import { INQ, lastOf, inquirySummary, documentSummary, openErrors, errorPage, remember, bindDocs, docIcon, kindLabel, showInquiry, showDrafts, useKinds } from "./post.js?v=3fea5242d4";
 
 const NUMBERS = [["top", ""], ["near", "Knapp dran"], ["new", "Neu seit gestern"], ["dropped", "Preis gesenkt"]];
 export const countsOf = (s) => ({ top: s.top, near: s.near, new: s.new_24h, dropped: s.price_drops });
@@ -32,7 +32,7 @@ function todoList(inq, status) {
   if (drafts.length) rows.unshift({ tone: "blue", title: drafts.length === 1 ? "Eine Anfrage liegt als Entwurf bereit" : `${drafts.length} Anfragen liegen als Entwurf bereit`, sub: places, go: "data-drafts" });
   const late = inq.items.filter((it) => it.shown_state === "offen" && Date.now() - new Date(it.sent_at) > 7 * 86400e3).length;
   if (late) rows.push({ tone: "", title: count(late, "Anfrage ohne Antwort", "Anfragen ohne Antwort"), sub: "seit über einer Woche", go: 'data-go="anfragen"' });
-  openErrors(inq.fehler).forEach((f) => rows.push({ tone: "err", title: "Eine Änderung wurde nicht ausgeführt", sub: f.note, at: f.at, go: 'data-go="anfragen"' }));
+  rows.unshift(...openErrors(inq.fehler).map((f) => ({ tone: "err", title: "Eine Änderung wurde nicht ausgeführt", sub: f.note, at: f.at, go: `data-go="${errorPage(f)}"` })));
   (status?.sources || []).filter((s) => ["blockiert", "fehler", "nicht erlaubt"].includes(s.last?.status))
     .forEach((s) => rows.push({ tone: "warn", title: troubleOf(s), sub: s.last.error, at: s.last.started_at, go: 'data-go="quellen"' }));
   return rows;
