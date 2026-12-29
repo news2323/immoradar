@@ -1,7 +1,7 @@
 // Startseite „Übersicht“: vier Zahlen, was zu erledigen ist, die besten Angebote, Stand der Anfragen, neueste Unterlagen.
-import { $, esc, count, ago, setHtml, offerHtml, offersHead, chevron } from "./util.js?v=fe9720a058";
-import { api } from "./cloud.js?v=fe9720a058";
-import { INQ, lastOf, inquirySummary, documentSummary, openErrors, errorPage, remember, bindDocs, docIcon, kindLabel, showInquiry, showDrafts, useKinds } from "./post.js?v=fe9720a058";
+import { $, esc, count, ago, setHtml, offerHtml, offersHead, chevron } from "./util.js?v=05837727a1";
+import { api } from "./cloud.js?v=05837727a1";
+import { INQ, lastOf, inquirySummary, documentSummary, openErrors, errorPage, remember, bindDocs, docIcon, kindLabel, showInquiry, showDrafts, useKinds } from "./post.js?v=05837727a1";
 
 const NUMBERS = [["top", ""], ["near", "Knapp dran"], ["new", "Neu seit gestern"], ["dropped", "Preis gesenkt"]];
 export const countsOf = (s) => ({ top: s.top, near: s.near, new: s.new_24h, dropped: s.price_drops });
@@ -25,6 +25,7 @@ function todoList(inq, status) {
     else if (it.shown_state === "fehler") rows.push({ ...base, tone: "err", title: "Anfrage nicht gesendet" });
     else if (it.shown_state === "unzustellbar") rows.push({ ...base, tone: "err", title: "Anfrage nicht zustellbar" });
     else if (fresh.some((m) => m.kind === "antwort")) rows.push({ ...base, tone: "blue", title: "Neue Antwort" });
+    else if (it.reply_draft) rows.push({ ...base, at: it.reply_draft.changed_at, tone: "blue", title: "Eine Antwort liegt als Entwurf bereit" });
     else if (fresh.length) rows.push({ ...base, tone: "", title: "Automatische Antwort" });
   }
   rows.sort((a, b) => (a.at < b.at ? 1 : -1));

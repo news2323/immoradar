@@ -183,6 +183,8 @@ button.row:hover .row-title { color: var(--link); }
 .notice.err { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .notice.err b { color: var(--red); font-weight: 600; }
 .notice .btn { background: #fff; }
+.notice details { margin-top: 4px; }
+.notice details p { max-height: 40vh; margin-top: 6px; white-space: pre-line; overflow-wrap: anywhere; overflow-y: auto; }
 .skeleton { height: 90px; margin-bottom: 12px; border-radius: 12px; background: var(--soft); animation: wait .9s ease-in-out infinite alternate; }
 .skeleton.tall { height: 280px; }
 .wait { pointer-events: none; animation: wait .9s ease-in-out infinite alternate; }
@@ -451,13 +453,18 @@ button.file-chip:hover { color: var(--link); }
 .btn.quiet:hover { background: var(--soft); color: var(--red); }
 .draft { margin-top: 6px; border: 1px solid var(--edge); border-radius: 12px; background: #fff; overflow: hidden; transition: border-color .15s, box-shadow .15s; }
 .draft:focus-within { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(0, 113, 227, .18); }
-.draft label { display: flex; align-items: center; gap: 8px; padding: 0 16px; border-bottom: 1px solid var(--line); }
-.draft label > span { flex: none; width: 54px; color: var(--text-2); font-size: 14px; }
+.draft label, .draft .to { display: flex; align-items: center; gap: 8px; padding: 0 16px; border-bottom: 1px solid var(--line); }
+.draft label > span, .draft .to > span { flex: none; width: 54px; color: var(--text-2); font-size: 14px; }
 .draft label input:not([type=checkbox]):not([type=radio]) { flex: 1; min-width: 0; height: 42px; padding: 0; border: 0; border-radius: 0; box-shadow: none; }
 .draft textarea { min-height: 320px; padding: 14px 16px 18px; border: 0; border-radius: 0; box-shadow: none !important; line-height: 1.55; resize: none; field-sizing: content; }
 .draft-note { margin: 6px 0 12px; padding: 13px 16px; border-radius: 12px; background: var(--soft); font-size: 14.5px; }
 .draft-note b { font-weight: 600; }
-.post-detail > .caution { margin: 6px 0 12px; }
+.draft .to { min-height: 42px; }
+.draft .to b { min-width: 0; font-weight: 400; overflow-wrap: anywhere; }
+.post-detail > .caution, .reply > .caution { margin: 6px 0 12px; }
+.reply textarea { min-height: 200px; }
+.reply .ask { margin-top: 6px; }
+.thread { margin: 26px 0 10px; font-size: 15px; font-weight: 600; }
 .composer { display: grid; gap: 10px; margin-top: 20px; }
 .composer label { color: var(--text-2); }
 .composer label b { color: var(--text); font-weight: 600; }

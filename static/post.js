@@ -1,6 +1,6 @@
 // E-Mails und Unterlagen: Seiten „Anfragen“ (Entwürfe und Gesendetes) und „Unterlagen“, Dateiansicht, beides auch im Angebot.
-import { $, $$, esc, fmtEur, fmtNum, fmtDay, fmtSize, fmtWhen, ago, count, icon, chevron, isNew, setHtml, toast, randomId, wakeHelper, offState } from "./util.js?v=fe9720a058";
-import { CLOUD, api, macState, uploadFile, fileUrl } from "./cloud.js?v=fe9720a058";
+import { $, $$, esc, fmtEur, fmtNum, fmtDay, fmtSize, fmtWhen, ago, count, icon, chevron, isNew, setHtml, toast, randomId, wakeHelper, offState, placeOf } from "./util.js?v=05837727a1";
+import { CLOUD, api, macState, uploadFile, fileUrl } from "./cloud.js?v=05837727a1";
 
 let app = {};           // Funktionen aus app.js: openDrawer, closeDrawer, refreshStats, setView, setSub
 const later = () => (CLOUD ? (macState().on ? "Wird in den nächsten Minuten übernommen" : "Wird übernommen, sobald der Mac wieder an ist") : "Gespeichert");
@@ -132,7 +132,7 @@ export const INQ = { beantwortet: ["Beantwortet", "ok"], offen: ["Ohne Antwort",
 const CHOICES = ["beantwortet", "offen", "erledigt"];           // das darf man selbst einstellen
 /** Ist raus. Was erst halb fertig ist (offenes Formular, unterbrochene Mail), steht noch bei den Entwürfen. */
 export const isSent = (it) => !it.form_state || it.form_state === "gesendet";
-const fits = (it, filter) => (filter === "entwuerfe" ? !isSent(it) : isSent(it) && (filter === "gesendet" || it.shown_state === filter));
+const fits = (it, filter) => (filter === "entwuerfe" ? !isSent(it) || !!it.reply_draft : isSent(it) && (filter === "gesendet" || it.shown_state === filter));
 const MSG_KIND = { antwort: "Antwort", automatisch: "Automatische Antwort", unzustellbar: "Nicht zustellbar", eigene: "Eure Mail" };
 // replies und edits: was jemand tippt und noch nicht gesendet oder gespeichert hat
 const inq = { items: [], entwuerfe: [], filter: "", open: null, tab: "mails", replies: new Map(), edits: new Map(), ids: new Map(), hidden: [] };
@@ -140,7 +140,7 @@ try { inq.hidden = JSON.parse(localStorage.getItem("immo_fehler_weg") || "[]"); 
 export const openErrors = (errors) => (errors || []).filter((f) => !inq.hidden.includes(f.id));
 /** Zu welcher Seite eine fehlgeschlagene Änderung gehört. */
 export const errorPage = (f) => ({ bewertung: "bewertung", suche: "suche", suchlauf: "suche", kontakt: "versand" }[f.art] || "anfragen");
-const errorsHtml = (errors) => errors.map((f) => `<div class="notice err"><span><b>Nicht ausgeführt${f.person ? ` (${esc(f.person)}, ${ago(f.at)})` : ""}:</b> ${esc(f.note)}${f.title ? ` – ${esc(f.title)}` : ""}</span><button class="btn small" data-hide="${esc(f.id)}">Verstanden</button></div>`).join("");
+const errorsHtml = (errors) => errors.map((f) => `<div class="notice err"><div><b>Nicht ausgeführt${f.person ? ` (${esc(f.person)}, ${ago(f.at)})` : ""}:</b> ${esc(f.note)}${f.title ? ` – ${esc(f.title)}` : ""}${f.text ? `<details><summary class="link">Text anzeigen</summary><p>${esc(f.text)}</p></details>` : ""}</div><button class="btn small" data-hide="${esc(f.id)}">Verstanden</button></div>`).join("");
 /** Für die Einstellungen: was dort nicht geklappt hat. */
 export async function showErrors(box, ...kinds) {
   const { fehler } = await api("/api/inquiries");
@@ -183,7 +183,7 @@ function watchHelper() {
 
 /** „3 Entwürfe liegen bereit. 2 von 5 Anbietern haben geantwortet.“ */
 export function inquirySummary({ items, entwuerfe }) {
-  const ready = entwuerfe.length + items.filter((i) => !isSent(i)).length, sent = items.filter((i) => isSent(i) && !i.pending);
+  const ready = entwuerfe.length + items.filter((i) => fits(i, "entwuerfe")).length, sent = items.filter((i) => isSent(i) && !i.pending);
   const n = sent.length, k = sent.filter((i) => i.messages.some((m) => m.kind === "antwort")).length;
   const replies = !n ? (ready ? "" : "Noch niemand angeschrieben.") : n === 1 ? (k ? "Der Anbieter hat geantwortet." : "Ein Anbieter ist angeschrieben.")
     : k ? `${k} von ${n} Anbietern ${k === 1 ? "hat" : "haben"} geantwortet.` : `${n} Anbieter sind angeschrieben.`;
@@ -193,12 +193,11 @@ export function inquirySummary({ items, entwuerfe }) {
 export const lastOf = (it) => it.messages[it.messages.length - 1]?.received_at || it.sent_at;
 const emptyReply = () => `Guten Tag,\n\n\n\n${inq.signatur}`;
 const toText = (it) => (it.channel === "formular" ? `über das Kontaktformular${it.portal ? ` von ${it.portal}` : ""}` : `an ${it.email}`);
-const replyOf = (uid) => inq.replies.get(uid) ?? emptyReply();
 const sendLater = () => (macState().on ? "Wird in den nächsten Minuten gesendet" : "Wird gesendet, sobald der Mac wieder an ist");
 /** Tippt hier gerade jemand? Dann wird nichts neu gezeichnet. */
 export function isWriting() {
   const el = document.activeElement;
-  return el?.id === "reply-text" ? replyOf(inq.open) !== emptyReply() : !!el?.matches("#inq-detail .draft :is(input, textarea), #inq-detail .mail-form input");
+  return el?.id === "reply-text" ? inq.replies.has(inq.open) : !!el?.matches("#inq-detail .draft :is(input, textarea), #inq-detail .mail-form input");
 }
 
 function mailHtml(m, it) {
@@ -224,11 +223,12 @@ function mailHtml(m, it) {
 }
 
 function rowHtml(it) {
-  const [label, cls] = INQ[it.shown_state], docs = useful(it.documents).length;
+  const [label, cls] = INQ[it.shown_state], docs = useful(it.documents).length, d = it.reply_draft, reply = d && inq.filter === "entwuerfe";
+  const note = inq.replies.has(it.uid) ? "nicht gespeichert" : d?.pending ? "wird übernommen" : "";
   return `<button class="inq-row ${it.uid === inq.open ? "on" : ""} ${it.unseen ? "unread" : ""}" data-uid="${esc(it.uid)}">
-    <span class="inq-top"><span class="inq-title">${it.unseen ? '<i class="unread-dot" title="Ungelesen"></i>' : ""}${esc(it.title)}</span><time>${ago(lastOf(it))}</time></span>
+    <span class="inq-top"><span class="inq-title">${it.unseen ? '<i class="unread-dot" title="Ungelesen"></i>' : ""}${esc(it.title)}</span>${reply ? `<span class="tag">Antwort</span>` : ""}<time>${ago(reply ? d.changed_at : lastOf(it))}</time></span>
     <span class="row-sub">${esc(factsOf(it))}${offState(it.listing_status) ? ` · ${offState(it.listing_status)}` : ""}</span>
-    <span class="row-sub"><span class="status ${cls}">${label}</span>${docs ? ` · ${files(docs)}` : ""}</span>
+    <span class="row-sub">${reply ? esc([note, `an ${it.reply_address}`].filter(Boolean).join(" · ")) : `<span class="status ${cls}">${label}</span>${docs ? ` · ${files(docs)}` : ""}${d || note ? ` · Antwort ${note || "als Entwurf"}` : ""}`}</span>
   </button>`;
 }
 
@@ -251,10 +251,36 @@ function askHtml(it) {
   return title ? `<div class="ask"><h3>${title}</h3><p>${esc(text)}</p>${buttons ? `<div class="actions wrap">${buttons}</div>` : ""}</div>` : "";
 }
 
-const composerHtml = (it) => (it.pending || !isSent(it) ? "" : it.reply_address ? `<div class="composer"><label for="reply-text">Antwort an <b>${esc(it.reply_address)}</b></label>
-      <textarea id="reply-text" rows="9">${esc(replyOf(it.uid))}</textarea>
-      <div class="actions"><span class="hint">Geht genau so raus, im Namen von ${esc(inq.signatur.split("\n")[1] || "")} und im selben E-Mail-Verlauf.</span><button class="btn btn-primary" id="reply-send">Antwort senden</button></div></div>`
-  : '<p class="hint after">Sobald der Anbieter per E-Mail antwortet, steht das hier und ihr könnt zurückschreiben.</p>');
+// ------------------------------------------------------------------ Antwort an den Anbieter
+const openItem = () => inq.items.find((x) => x.uid === inq.open);
+const savedReply = (it) => it.reply_draft?.body ?? "";
+/** Was im Antwortfeld steht, auch ungespeichert. basis: der gespeicherte Entwurf, auf dem es aufbaut, leer = keiner. */
+const replyOf = (it) => inq.replies.get(it.uid) ?? { text: savedReply(it) || emptyReply(), basis: savedReply(it) };
+/** Seit jemand hier tippt, ist der gespeicherte Entwurf ein anderer oder weg. */
+const replyMoved = (it) => inq.replies.has(it.uid) && replyOf(it).basis !== savedReply(it);
+const canAnswer = (it) => isSent(it) && !it.pending && !!it.reply_address;
+const replyButton = (act, label, cls = "", off = false) => `<button type="button" class="btn ${cls}" data-reply="${act}" ${off ? "disabled" : ""}>${label}</button>`;
+const replyHint = () => `Geht genau so raus, im Namen von ${esc(inq.signatur.split("\n")[1] || "")} und im selben E-Mail-Verlauf.`;
+
+const composerHtml = (it) => (canAnswer(it) ? `<div class="composer"><label for="reply-text">Antwort an <b>${esc(it.reply_address)}</b></label>
+      <textarea id="reply-text" rows="9" maxlength="20000">${esc(replyOf(it).text)}</textarea>
+      <div class="actions"><span class="hint">${replyHint()}</span><span class="actions">${replyButton("speichern", "Als Entwurf speichern")}${replyButton("senden", "Antwort senden", "btn-primary")}</span></div></div>`
+  : it.pending || !isSent(it) ? "" : '<p class="hint after">Sobald der Anbieter per E-Mail antwortet, steht das hier und ihr könnt zurückschreiben.</p>');
+
+/** Gespeicherter Entwurf: steht oben, sieht aus wie der einer Anfrage. */
+function replyHtml(it) {
+  const d = it.reply_draft, moved = replyMoved(it);
+  if (!canAnswer(it) || (!d && !moved)) return "";
+  const newer = d && it.messages.filter((m) => ["antwort", "eigene"].includes(m.kind) && new Date(m.received_at) > new Date(d.changed_at)).pop();
+  const title = !d ? "Der Entwurf ist inzwischen gesendet oder verworfen" : d.changed_by === inq.ich ? "Hier liegt inzwischen ein anderer Entwurf" : `${esc(d.changed_by)} hat inzwischen einen anderen Entwurf gespeichert`;
+  return `<section class="reply"><div class="draft-bar">${replyButton("senden", "Antwort senden", "btn-primary", moved)}${replyButton("speichern", "Speichern", "", moved || !inq.replies.has(it.uid))}${d ? replyButton("verwerfen", "Verwerfen", "quiet", moved) : ""}</div>
+    ${moved ? `<div class="ask"><h3>${title}</h3><p>Was du geschrieben hast, ist noch nicht gespeichert.</p><div class="actions wrap">${replyButton("fassung", d ? "Gespeicherten Entwurf ansehen" : "Meinen Text verwerfen")}${replyButton("behalten", "Meinen Text behalten")}</div></div>` : ""}
+    ${newer ? `<p class="caution"><b>Vorsicht:</b> Nach diesem Entwurf ${newer.kind === "eigene" ? "ist schon eine Antwort rausgegangen. Prüfe, ob es ihn noch braucht." : "kam noch eine Mail vom Anbieter. Prüfe, ob er noch passt."}</p>` : ""}
+    <div class="draft"><div class="to"><span>An</span><b>${esc(it.reply_address)}</b></div>
+      <textarea id="reply-text" maxlength="20000" aria-label="Text der Antwort">${esc(replyOf(it).text)}</textarea></div>
+    <p class="hint after">${replyHint()}${d ? ` Gespeichert von ${esc(d.changed_by)}, ${fmtWhen(d.changed_at)}.` : ""}</p>
+    <h3 class="thread">Bisherige E-Mails, neueste zuerst</h3></section>`;
+}
 
 function stateSelect(it) {
   if (!isSent(it) || it.pending) return `<span class="status ${INQ[it.shown_state][1]}">${INQ[it.shown_state][0]}</span>`;
@@ -268,6 +294,7 @@ const headHtml = (it) => `<button class="back" data-back>${icon("chevron")}Zurü
 
 function detailHtml(it) {
   const mails = [{ first: true, kind: "eigene", received_at: it.sent_at, subject: it.subject, body: it.body }, ...it.messages];
+  const reply = replyHtml(it), list = mails.map((m) => mailHtml(m, it));
   const tab = (key, label, n) => `<button class="seg ${inq.tab === key ? "on" : ""}" role="tab" aria-selected="${inq.tab === key}" data-tab="${key}">${label}<small>${n}</small></button>`;
   return `<div class="inq-head">${headHtml(it)}
       <div class="inq-tools">
@@ -275,7 +302,7 @@ function detailHtml(it) {
         ${stateSelect(it)}
       </div>
     </div>
-    ${inq.tab === "docs" ? docsHtml(it.uid, it.documents) : `${askHtml(it)}<div class="mails">${mails.map((m) => mailHtml(m, it)).join("")}</div>${composerHtml(it)}`}`;
+    ${inq.tab === "docs" ? docsHtml(it.uid, it.documents) : `${askHtml(it)}${reply}<div class="mails">${(reply ? list.reverse() : list).join("")}</div>${reply ? "" : composerHtml(it)}`}`;
 }
 
 // ------------------------------------------------------------------ Entwürfe
@@ -450,7 +477,7 @@ function renderInquiries() {
   const n = (f) => inq.items.filter((i) => fits(i, f)).length, ready = n("entwuerfe") + inq.entwuerfe.length;
   if (!inq.filter) {         // zuerst das, was gerade ansteht, oder worauf jemand geklickt hat
     const it = inq.items.find((i) => i.uid === inq.open);
-    inq.filter = it ? (isSent(it) ? "gesendet" : "entwuerfe") : openDraft() || (ready && !inq.items.some((i) => i.unseen)) ? "entwuerfe" : "gesendet";
+    inq.filter = it ? (fits(it, "entwuerfe") ? "entwuerfe" : "gesendet") : openDraft() || (ready && !inq.items.some((i) => i.unseen)) ? "entwuerfe" : "gesendet";
   }
   const pills = [["entwuerfe", "Entwürfe", ready], ["gesendet", "Gesendet", n("gesendet")], ...["beantwortet", "offen", "unzustellbar", "erledigt"].map((k) => [k, INQ[k][0], n(k)]).filter(([k, , x]) => x || k === inq.filter)];
   $("#inq-filter").hidden = !ready && !inq.items.length;
@@ -475,7 +502,7 @@ function renderDetail() {
   const same = box.dataset.uid === it.uid && box.dataset.tab === tab;
   box.innerHTML = d ? draftHtml(d) : detailHtml(it);
   Object.assign(box.dataset, { uid: it.uid, tab });
-  fitText($("#draft textarea"));
+  fitText($("#inq-detail .draft textarea"));
   const top = $("#post").getBoundingClientRect().top - 72;
   if (!same && top < 0) window.scrollBy(0, top);           // beim Wechsel wieder an den Anfang
   if (focus && same && $("#reply-text")) { $("#reply-text").focus(); $("#reply-text").setSelectionRange(...focus); }
@@ -500,13 +527,46 @@ export function showInquiry(uid) {
 /** Lässt sich dem Anbieter zu diesem Angebot schon antworten? */
 export const canReply = (uid) => inq.items.some((x) => x.uid === uid && x.reply_address && isSent(x) && !x.pending);
 
-/** Fragen aus der Auswertung in das Antwortfeld legen. Gesendet wird erst, wenn jemand auf Senden klickt. */
-export function prepareReply(uid, questions) {
-  const before = replyOf(uid);
-  if (before !== emptyReply() && !confirm("Im Antwortfeld steht schon etwas. Mit den Fragen ersetzen?")) return;
-  inq.replies.set(uid, `Guten Tag,\n\nvielen Dank für die Unterlagen. Dazu habe ich noch ein paar Fragen:\n\n${questions}\n\n${inq.signatur}`);
+const postInquiry = (uid, to, body) => api(`/api/inquiries/${encodeURIComponent(uid)}/${to}`, { method: "POST", body: JSON.stringify(body) });
+
+async function saveReply(it, text) {
+  await postInquiry(it.uid, "reply-draft", { wie: "speichern", text, basis: savedReply(it) });
+  inq.replies.delete(it.uid);
+}
+
+/** Fragen aus der Auswertung als Entwurf einer Antwort ablegen. Gesendet wird erst, wenn jemand auf Senden klickt. */
+export async function prepareReply(uid, questions) {
+  await fetchInquiries();
+  const it = inq.items.find((x) => x.uid === uid);
+  if ((it.reply_draft || inq.replies.has(uid)) && !confirm("Es gibt schon einen Entwurf für eine Antwort. Durch die Fragen ersetzen?")) return;
+  await saveReply(it, `Guten Tag,\n\nvielen Dank für die Unterlagen. Dazu habe ich noch ein paar Fragen:\n\n${questions}\n\n${inq.signatur}`);
   showInquiry(uid);
-  toast("Die Fragen stehen im Antwortfeld. Lies sie durch, bevor du sendest.", 5000);
+  toast("Die Fragen liegen als Entwurf bereit. Lies sie durch, bevor du sendest.", 5000);
+}
+
+/** Ein Text aus einem Link (tun.js) wird zum Entwurf: zur Antwort, wenn die Anfrage schon raus ist, sonst zur Anfrage. */
+export async function letterFor(offer, words) {
+  await fetchInquiries();
+  const same = (x) => x.uid === offer.uid || (!!offer.dupe_key && x.dupe_key === offer.dupe_key), it = inq.items.find(same), d = inq.entwuerfe.find(same);
+  if (it && !canAnswer(it)) throw new Error(it.pending || !isSent(it) ? "Die Anfrage ist noch nicht sicher raus. Danach geht es" : "Der Anbieter hat noch nicht per E-Mail geantwortet. Bis dahin lässt sich ihm hier nicht schreiben");
+  if (!it && !d?.body) throw new Error("Für dieses Angebot gibt es noch keinen Entwurf. Setz es auf die Merkliste, dann kommt er von selbst");
+  const text = /gr(ü|ue)(ß|ss)e|gru(ß|ss)/i.test(words.trimEnd().split("\n").slice(-5).join("\n")) ? words : `${words}\n\n${inq.signatur}`;
+  return {
+    title: it ? "Antwort als Entwurf ablegen?" : "Anfrage so ändern?", text,
+    replaces: it ? it.reply_draft?.changed_by : d.original ? d.changed_by : null, lost: inq.replies.has(it?.uid) || inq.edits.has(d?.uid),
+    run: async () => {
+      if (it) await saveReply(it, text);
+      else { await postInquiry(d.uid, "draft", { wie: "speichern", email: d.email, subject: d.subject, body: text, basis: d.changed_at }); inq.edits.delete(d.uid); }
+      showInquiry((it || d).uid);
+      toast(CLOUD ? later() : "Liegt als Entwurf bereit. Es ist noch nichts gesendet.", 5000);
+    },
+  };
+}
+
+/** Was unter „Anfragen“ gerade offen ist, damit Claude weiß, welche Mail gemeint ist. */
+export function openLetter() {
+  const d = openDraft(), it = d || openItem();
+  return it && { uid: it.uid, label: `${placeOf(it)}, ${fmtEur(it.price)}`, about: d ? "entwurf" : canAnswer(it) ? "antwort" : "angebot" };
 }
 
 export function showDrafts() {
@@ -526,22 +586,46 @@ async function changeForm(it, how, btn) {
   app.refreshStats();
 }
 
-async function sendReply() {
-  const it = inq.items.find((x) => x.uid === inq.open), text = $("#reply-text").value.trim(), btn = $("#reply-send");
-  if (text === emptyReply().trim() || text.length < 5) { toast("Bitte erst deine Antwort schreiben"); $("#reply-text").focus(); return; }
-  if (!confirm(`Antwort jetzt an ${it.reply_address} senden?`)) return;
-  if (!inq.ids.has(it.uid)) inq.ids.set(it.uid, randomId());        // dieselbe Kennung bei einem zweiten Versuch
-  btn.disabled = true; btn.textContent = "Wird gesendet …";
+function typeReply(el) {
+  const it = openItem(), before = inq.replies.has(it.uid), e = { ...replyOf(it), text: el.value };
+  if (el.value === (savedReply(it) || emptyReply()) && !replyMoved(it)) inq.replies.delete(it.uid); else inq.replies.set(it.uid, e);
+  if (el.closest(".draft")) fitText(el);
+  if (before === inq.replies.has(it.uid)) return;
+  if (it.reply_draft) $("#inq-detail [data-reply=speichern]").disabled = before;
+  renderList();
+}
+
+/** Knöpfe an der Antwort. Nur „senden“ verschickt etwas an den Anbieter, und erst nach einer Rückfrage. */
+async function replyAct(act, btn) {
+  const it = openItem(), { uid, reply_draft: d } = it, e = replyOf(it), text = e.text.trim();
+  if (act === "fassung") { inq.replies.delete(uid); renderInquiries(); return; }
+  if (act === "behalten") { inq.replies.set(uid, { ...e, basis: savedReply(it) }); renderInquiries(); return; }
+  if (act !== "verwerfen" && (text === emptyReply().trim() || text.length < 5)) { toast("Bitte erst deine Antwort schreiben"); $("#reply-text").focus(); return; }
+  if (act === "senden" && !confirm(`Antwort jetzt an ${it.reply_address} senden?`)) return;
+  if (act === "verwerfen" && inq.replies.has(uid) && !confirm("Entwurf verwerfen? Was du daran geändert hast, geht verloren.")) return;
+  btn.disabled = true;
   try {
-    await api(`/api/inquiries/${encodeURIComponent(it.uid)}/reply`, { method: "POST", body: JSON.stringify({ text, id: inq.ids.get(it.uid) }) });
-    inq.ids.delete(it.uid); inq.replies.delete(it.uid);
-    toast(CLOUD ? sendLater() : "Antwort gesendet");
-    await loadInquiries();
-  } catch (e) {
-    if (!CLOUD) inq.ids.delete(it.uid);
-    toast(e.message, 6000); btn.disabled = false; btn.textContent = "Antwort senden";
-    if (!CLOUD) loadInquiries();
+    if (act === "senden") {
+      btn.textContent = "Wird gesendet …";
+      if (!inq.ids.has(uid)) inq.ids.set(uid, randomId());        // dieselbe Kennung bei einem zweiten Versuch
+      await postInquiry(uid, "reply", { text, basis: e.basis, id: inq.ids.get(uid) });
+      inq.ids.delete(uid);
+      toast(CLOUD ? sendLater() : "Antwort gesendet");
+    } else if (act === "speichern") {
+      await saveReply(it, text);
+      toast(CLOUD ? later() : "Entwurf gespeichert");
+    } else {
+      await postInquiry(uid, "reply-draft", { wie: "verwerfen", basis: e.basis });
+      toast("Entwurf verworfen", 6000, { label: "Rückgängig", run: () => postInquiry(uid, "reply-draft", { wie: "speichern", text: d.body, basis: "" }).then(() => loadInquiries(), (x) => toast(x.message)) });
+    }
+    inq.replies.delete(uid);
+    if (act !== "speichern" || !d) $("#inq-detail").dataset.uid = "";        // Der Entwurf wechselt den Platz: wieder an den Anfang
+  } catch (x) {
+    if (!CLOUD) inq.ids.delete(uid);
+    toast(x.message, 6000);
   }
+  await loadInquiries();
+  app.refreshStats();
 }
 
 // ------------------------------------------------------------------ Seite „Unterlagen“
@@ -617,7 +701,7 @@ export async function inquiryPanel(it) {
   if (sent) {
     const [label, cls] = INQ[sent.shown_state];
     box.innerHTML = `${head('<button class="link" data-show>Zur Anfrage</button>')}
-      ${isSent(sent) && !sent.pending ? `<p class="hint">Gesendet am ${fmtDay(sent.sent_at)} ${esc(toText(sent))}${sent.sent_by ? `, von ${esc(sent.sent_by)}` : ""}.</p>` : `<p><span class="status ${cls}">${label}</span></p>`}`;
+      ${isSent(sent) && !sent.pending ? `<p class="hint">Gesendet am ${fmtDay(sent.sent_at)} ${esc(toText(sent))}${sent.sent_by ? `, von ${esc(sent.sent_by)}` : ""}.${sent.reply_draft ? " Eine Antwort liegt als Entwurf bereit." : ""}</p>` : `<p><span class="status ${cls}">${label}</span></p>`}`;
   } else if (d) {
     box.innerHTML = `${head()}<p class="hint">${d.body ? `Liegt als Entwurf bereit, ${esc(d.email ? `an ${d.email}` : d.portal ? `für das Kontaktformular von ${d.portal}` : "nur die E-Mail-Adresse fehlt noch")}` : "Der Entwurf wird vorbereitet"}. Es ist noch nichts gesendet.</p>
       <div class="actions"><button class="btn" data-show>Entwurf ansehen</button></div>`;
@@ -664,7 +748,7 @@ export function initPost(functions) {
     if (tab) { inq.tab = tab; renderDetail(); return; }
     if (t.dataset.assign) run(() => patch("/api/messages", { message_id: t.dataset.message, uid: t.dataset.assign }), "Zuordnung bestätigt");
     if (t.dataset.dismiss && confirm("Diese Mail aus ImmoRadar nehmen? Im Postfach bleibt sie. Anhänge kommen in den Ordner „Nicht zugeordnet“.")) run(() => patch("/api/messages", { message_id: t.dataset.dismiss, uid: "" }), CLOUD ? later() : "Entfernt");
-    if (t.id === "reply-send") sendReply();
+    if (t.dataset.reply) replyAct(t.dataset.reply, t);
     const it = inq.items.find((x) => x.uid === uid);
     if (t.dataset.form) changeForm(it, t.dataset.form, t);
     if (t.dataset.draft) draftAct(t.dataset.draft, t);
@@ -678,12 +762,12 @@ export function initPost(functions) {
     if ("state" in e.target.dataset) run(() => patch(`/api/inquiries/${encodeURIComponent(inq.open)}`, { state: e.target.value }), CLOUD ? later() : "Status gespeichert");
   });
   box.addEventListener("input", (e) => {
-    if (e.target.id === "reply-text") inq.replies.set(inq.open, e.target.value);
+    if (e.target.id === "reply-text") typeReply(e.target);
     else if (e.target.closest("#draft")) typeDraft(e.target);
   });
-  window.addEventListener("beforeunload", (e) => { if (inq.edits.size || [...inq.replies.values()].some((x) => x !== emptyReply())) e.preventDefault(); });      // nichts Getipptes verlieren
+  window.addEventListener("beforeunload", (e) => { if (inq.edits.size || inq.replies.size) e.preventDefault(); });      // nichts Getipptes verlieren
   box.addEventListener("focusin", (e) => {
-    if (e.target.id === "reply-text" && !inq.replies.has(inq.open)) setTimeout(() => e.target.setSelectionRange(12, 12));      // Zeile nach „Guten Tag,“
+    if (e.target.id === "reply-text" && e.target.closest(".composer") && !inq.replies.has(inq.open)) setTimeout(() => e.target.setSelectionRange(12, 12));      // Zeile nach „Guten Tag,“
   });
   bindDocs(box, () => { loadInquiries(); app.refreshStats(); });
   $("#inq-check").addEventListener("click", async (e) => {

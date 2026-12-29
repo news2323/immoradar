@@ -1,8 +1,8 @@
 // Unterlagen → ein Angebot: Auswertung durch Claude und alle Dateien auf einer eigenen Seite. Gelesen wird am Mac
 // (auswertung.py), hier steht das Ergebnis. Jede Fundstelle öffnet die Datei auf der richtigen Seite.
-import { $, esc, fmtEur, fmtWhen, copyText, count, icon, setHtml, toast, coverOf } from "./util.js?v=fe9720a058";
-import { CLOUD, api, macState, person, refresh } from "./cloud.js?v=fe9720a058";
-import { bindDocs, docsHtml, factsOf, openDoc, remember, showInquiry, prepareReply, canReply, knowInquiries } from "./post.js?v=fe9720a058";
+import { $, esc, fmtEur, fmtWhen, copyText, count, icon, setHtml, toast, coverOf } from "./util.js?v=05837727a1";
+import { CLOUD, api, macState, person, refresh } from "./cloud.js?v=05837727a1";
+import { bindDocs, docsHtml, factsOf, openDoc, remember, showInquiry, prepareReply, canReply, knowInquiries } from "./post.js?v=05837727a1";
 
 let app = {};
 const page = { uid: null, it: null, data: null, timer: null };
@@ -141,7 +141,7 @@ export function initDossier(functions) {
     if (act === "einrichten") app.setView("claude");
     const text = d?.ergebnis?.fragen.map((q, i) => `${i + 1}. ${q}`).join("\n");
     if (act === "kopieren") copyText(text).then((ok) => toast(ok ? "Fragen kopiert" : "Kopieren ging nicht"));
-    if (act === "antworten") prepareReply(page.uid, text);
+    if (act === "antworten") prepareReply(page.uid, text).catch((x) => toast(x.message, 6000));
     if (act === "werte") {
       try {
         const r = await api(`/api/listings/${encodeURIComponent(page.uid)}/werte`, { method: "PUT", body: JSON.stringify({ werte: d.rechnung.werte }) });

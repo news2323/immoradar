@@ -2,9 +2,9 @@
 //   Wem das Abo gehört: Gefragt und gerechnet wird am Mac (chat.py). Online gehen Fragen als Änderung dorthin, die
 //   Antworten holt cloud.js verschlüsselt ab.
 //   Alle anderen fragen über ihr eigenes Claude-Konto: Hier entsteht der Text dafür, sie fügen ihn dort ein (uebergabe.js).
-import { $, esc, ago, copyText, fmtNext, icon, setHtml, toast, randomId } from "./util.js?v=fe9720a058";
-import { CLOUD, api, macState, person } from "./cloud.js?v=fe9720a058";
-import { briefing } from "./uebergabe.js?v=fe9720a058";
+import { $, esc, ago, copyText, fmtNext, icon, setHtml, toast, randomId } from "./util.js?v=05837727a1";
+import { CLOUD, api, macState, person } from "./cloud.js?v=05837727a1";
+import { briefing } from "./uebergabe.js?v=05837727a1";
 
 const TAB = randomId();             // Claude öffnet Seiten nur in dem Tab, in dem gefragt wurde
 const store = { get: (k) => { try { return sessionStorage.getItem(k); } catch (_) { return null; } }, set: (k, v) => { try { sessionStorage.setItem(k, v); } catch (_) { /* egal */ } } };
@@ -23,8 +23,8 @@ const direct = () => (CLOUD ? !!talk.ready && owns() : talk.ready !== false);
 function inline(text) {
   return text.replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/(^|[\s(„])\*([^*\s][^*]*)\*(?=$|[\s).,;:!?“])/g, "$1<i>$2</i>")
     .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, to) => {
-      const uid = /^angebot:([\w:.-]+)$/.exec(to)?.[1];
-      if (uid) return `<button type="button" class="link" data-offer="${uid}">${label}</button>`;
+      const [, what, uid] = /^(angebot|anfrage):([\w:.-]+)$/.exec(to) || [];
+      if (uid) return `<button type="button" class="link" data-${what === "angebot" ? "offer" : "letter"}="${uid}">${label}</button>`;
       const host = /^https:\/\/([\w.-]+)(?=[/?#]|$)/.exec(to)?.[1];
       return host ? `<a href="${to}" target="_blank" rel="noopener noreferrer">${label}</a>${label.includes(host) ? "" : ` (${host.replace(/^www\./, "")})`}` : label;
     });
@@ -118,10 +118,12 @@ function talkHtml() {
 
 const IDEAS = { angebot: ["Rechnet sich diese Wohnung?", "Was müsste sie kosten, damit es aufgeht?", "Was sollte ich den Anbieter fragen?"],
   unterlagen: ["Was steht Wichtiges in den Unterlagen?", "Welche Unterlagen fehlen noch?", "Kommt eine Sonderumlage auf uns zu?"],
+  antwort: ["Schreib eine Antwort als Entwurf", "Was schreibt der Anbieter?", "Welche Unterlagen fehlen noch?"],
+  entwurf: ["Mach die Anfrage kürzer", "Frag auch nach der letzten Mieterhöhung", "Rechnet sich diese Wohnung?"],
   sonst: ["Welche Wohnungen sind am nächsten dran?", "Was steht gerade an?"] };
 const LAST = { hier: "Zeig mir Wohnungen in Augsburg bis 250.000 €", dort: "Vergleich die Wohnungen auf der Merkliste" };
 
-const ideasHtml = (place) => `<div class="chat-ideas">${(place.uid && talk.about ? (place.ansicht === "unterlagen" ? IDEAS.unterlagen : IDEAS.angebot) : [...IDEAS.sonst, direct() ? LAST.hier : LAST.dort]).map((x) => `<button class="btn" data-idea>${x}</button>`).join("")}</div>`;
+const ideasHtml = (place) => `<div class="chat-ideas">${(place.uid && talk.about ? IDEAS[place.about] : [...IDEAS.sonst, direct() ? LAST.hier : LAST.dort]).map((x) => `<button class="btn" data-idea>${x}</button>`).join("")}</div>`;
 
 function emptyHtml(place) {
   if (!CLOUD && talk.ready === false) {
@@ -372,6 +374,7 @@ export function initChat(functions) {
     if (!b) return;
     const d = b.dataset;
     if (d.offer) { if (!docked()) close(); app.openDrawer(d.offer); }
+    if (d.letter) { if (!docked()) close(); app.showInquiry(d.letter); }
     if ("idea" in d) send(b.textContent);
     if (d.answer) act("antwort", { ja: d.answer === "ja" });
     if (d.talk) show(d.talk);

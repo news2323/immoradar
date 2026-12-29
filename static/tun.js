@@ -1,7 +1,8 @@
 // Was Claude im eigenen Konto vorschlägt, kommt als Link zurück (#tu/…, siehe uebergabe.js). Zeigen geht sofort, ändern erst nach einem Ja.
 // Dazu „Angebot hinzufügen“, das sich auf demselben Weg ausfüllen lässt. Einen Link zum Senden gibt es nicht.
-import { $, esc, fmtEur, placeOf, toast, numberOf } from "./util.js?v=fe9720a058";
-import { api, macState } from "./cloud.js?v=fe9720a058";
+import { $, esc, fmtEur, placeOf, toast, numberOf } from "./util.js?v=05837727a1";
+import { api, macState } from "./cloud.js?v=05837727a1";
+import { letterFor } from "./post.js?v=05837727a1";
 
 let app = {};                       // Funktionen aus app.js
 const yesNo = (x) => ({ ja: true, nein: false }[String(x || "").trim().toLowerCase()] ?? null);
@@ -82,6 +83,12 @@ const CHANGES = {
     const text = (p.get("text") || "").trim().slice(0, 5000);
     if (!text) throw new Error("In dem Link steht keine Notiz");
     return { title: "Notiz hinzufügen?", more: `<p class="quote">${esc(text)}</p>`, run: () => app.note(it, [it.notes?.trimEnd(), text].filter(Boolean).join("\n")) };
+  },
+  async entwurf(p, it) {
+    const words = (p.get("text") || "").trim().slice(0, 19000);
+    if (!words) throw new Error("In dem Link steht kein Text");
+    const { title, text, replaces, lost, run } = await letterFor(it, words);
+    return { title, run, more: `<p class="quote">${esc(text)}</p><p>${[replaces && `Er ersetzt den Entwurf von ${esc(replaces)}.`, lost && "Was du dort getippt und nicht gespeichert hast, geht verloren.", "Gesendet wird damit noch nichts."].filter(Boolean).join(" ")}</p>` };
   },
   werte(p, it) {
     const own = {}, rows = [];
@@ -177,7 +184,7 @@ export async function openLink(hash) {
     if (Object.hasOwn(SHOWS, what || "")) { await SHOWS[what](p); return; }
     if (Object.hasOwn(SETTINGS, what || "")) { await askSetting(what, p); return; }
     if (!Object.hasOwn(CHANGES, what || "")) throw new Error("Diesen Link kennt ImmoRadar nicht");
-    const it = await offer(p), { title, more = "", run } = CHANGES[what](p, it);
+    const it = await offer(p), { title, more = "", run } = await CHANGES[what](p, it);
     dialog({ title, yes: "Ja", body: `<p><b>${esc(placeOf(it))}, ${fmtEur(it.price)}</b><br>${esc(it.title)}</p>${more}${HINT}`, run });
   } catch (e) { toast(e.message, 5000); }
 }

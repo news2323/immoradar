@@ -3,7 +3,7 @@
 //   online   verschlüsselte Dateien aus dem privaten Daten-Repo auf GitHub. Entschlüsselt wird erst hier im Browser.
 // Änderungen im Online-Dashboard werden als verschlüsselte Dateien unter aktionen/ abgelegt; der Mac führt sie aus
 // (jede Minute, solange er an ist). Bis dahin zeigt das Dashboard sie schon als „ausstehend“ an.
-import { esc, randomId } from "./util.js?v=fe9720a058";
+import { esc, randomId } from "./util.js?v=05837727a1";
 
 export const CLOUD = document.documentElement.hasAttribute("data-online");
 export const MAX_FILE = 60 * 1024 * 1024;
@@ -272,7 +272,10 @@ function apply(a) {
   else if (a.art === "senden") addInquiry(a, { channel: "mail", email: a.email.trim(), pending: true, auto_state: "unterwegs", shown_state: "unterwegs" });
   else if (a.art === "gelesen" && q) {
     q.messages.forEach((m) => { if (!m.seen_by.includes(a.person)) m.seen_by.push(a.person); });
+  } else if (a.art === "antwort_entwurf" && q) {
+    q.reply_draft = a.wie === "speichern" ? { body: a.text.trim(), changed_by: a.person, changed_at: a.am, pending: true } : null;
   } else if (a.art === "antwort" && q) {
+    q.reply_draft = null;
     q.messages.push({ message_id: `aktion:${a.id}`, kind: "eigene", pending: true, body: a.text, subject: "", sender: "", received_at: a.am, written_by: a.person, seen_by: [], attachments: [], links: [], skipped: [] });
   } else if (a.art === "zuordnung" && !a.uid) {
     for (const x of view.anfragen) x.messages = x.messages.filter((m) => m.message_id !== a.message_id);
@@ -465,7 +468,8 @@ async function cloudApi(path, opts = {}) {
     if (last === "formular") return act({ art: "formular", uid: parts[1], wie: body.wie });
     if (last === "draft") return act({ ...body, art: "entwurf", uid: parts[1] });
     if (last === "send") { const { id, ...mail } = body; return act({ ...mail, art: "senden", uid: parts[1] }, id); }
-    if (last === "reply") return act({ art: "antwort", uid: parts[1], text: body.text }, body.id);
+    if (last === "reply") { const { id, ...letter } = body; return act({ ...letter, art: "antwort", uid: parts[1] }, id); }
+    if (last === "reply-draft") return act({ ...body, art: "antwort_entwurf", uid: parts[1] });
     if (body.state) return act({ art: "anfrage", uid: parts[1], state: body.state });
     if (body.seen) return act({ art: "gelesen", uid: parts[1] });
   }

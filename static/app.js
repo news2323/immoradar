@@ -1,15 +1,15 @@
 // ImmoRadar Dashboard – ohne Build-Schritt, reines ES-Modul.
 // Derselbe Code läuft am Mac und online; woher die Daten kommen, regelt cloud.js.
-import { $, $$, esc, fmtEur, fmtNum, pct, count, ago, fmtDate, fmtWhen, icon, lineHtml, setHtml, toast, placeOf, realPhoto, keyword, coverOf, isNew, offState, lastSeen, offerHtml, offersHead, shownOffers, names } from "./util.js?v=fe9720a058";
-import { CLOUD, api, refresh, macState, settingsPending, person, logout, NeedLogin, showLogin } from "./cloud.js?v=fe9720a058";
-import { initPost, loadInquiries, loadDocuments, drawerDocs, inquiryPanel, showInquiry, closeViewer, isWriting } from "./post.js?v=fe9720a058";
-import { initCalculator, showCalculator, financePanel, fillCalculator } from "./rechner.js?v=fe9720a058";
-import { initDossier, showObject, leaveObject, openObject } from "./auswertung.js?v=fe9720a058";
-import { initChat, openChat, chatPlace, chatChanged } from "./chat.js?v=fe9720a058";
-import { initLinks, openLink, addOffer } from "./tun.js?v=fe9720a058";
-import { initRules, loadCalc, loadSearch, applySetting } from "./regeln.js?v=fe9720a058";
-import { initSend, loadSend } from "./send.js?v=fe9720a058";
-import { initStart, loadStart, renderNumbers, countsOf, topLabel, troubleOf } from "./start.js?v=fe9720a058";
+import { $, $$, esc, fmtEur, fmtNum, pct, count, ago, fmtDate, fmtWhen, icon, lineHtml, setHtml, toast, placeOf, realPhoto, keyword, coverOf, isNew, offState, lastSeen, offerHtml, offersHead, shownOffers, names } from "./util.js?v=05837727a1";
+import { CLOUD, api, refresh, macState, settingsPending, person, logout, NeedLogin, showLogin } from "./cloud.js?v=05837727a1";
+import { initPost, loadInquiries, loadDocuments, drawerDocs, inquiryPanel, showInquiry, openLetter, closeViewer, isWriting } from "./post.js?v=05837727a1";
+import { initCalculator, showCalculator, financePanel, fillCalculator } from "./rechner.js?v=05837727a1";
+import { initDossier, showObject, leaveObject, openObject } from "./auswertung.js?v=05837727a1";
+import { initChat, openChat, chatPlace, chatChanged } from "./chat.js?v=05837727a1";
+import { initLinks, openLink, addOffer } from "./tun.js?v=05837727a1";
+import { initRules, loadCalc, loadSearch, applySetting } from "./regeln.js?v=05837727a1";
+import { initSend, loadSend } from "./send.js?v=05837727a1";
+import { initStart, loadStart, renderNumbers, countsOf, topLabel, troubleOf } from "./start.js?v=05837727a1";
 
 let online = null, claude = null;       // Einstellungen „Online-Zugang“ und „Claude“, gibt es nur am Mac
 let first = null;                       // die ersten Zahlen; bis sie da sind, stehen Platzhalter auf der Seite
@@ -130,8 +130,8 @@ async function showDocuments() {
 
 // ------------------------------------------------------------------- Gespräch mit Claude: worum es geht und was es ändert
 function place() {
-  const it = state.open ? state.item : null, doc = !it && state.view === "unterlagen" ? openObject() : null;
-  return { ansicht: state.view, uid: it?.uid || doc?.uid || null, label: it ? `${placeOf(it)}, ${fmtEur(it.price)}` : doc?.label || "" };
+  const it = state.open ? state.item : null, doc = it ? null : state.view === "unterlagen" ? openObject() : state.view === "anfragen" ? openLetter() : null;
+  return { ansicht: state.view, about: doc?.about || (doc ? state.view : "angebot"), uid: it?.uid || doc?.uid || null, label: it ? `${placeOf(it)}, ${fmtEur(it.price)}` : doc?.label || "" };
 }
 
 function showFiltered(filter) {

@@ -1,7 +1,7 @@
 // Finanzierungsrechner: aus Kaufpreis, Nebenkosten, Eigenkapital und Zinsbindung wird die monatliche Rate.
 // Als eigene Seite und in jedem Angebot. Gerechnet wird nur im Browser, die Eingaben bleiben auf diesem Gerät.
-import { $, $$, count, fmtEur, icon, lineHtml, setHtml } from "./util.js?v=fe9720a058";
-import { api } from "./cloud.js?v=fe9720a058";
+import { $, $$, count, fmtEur, icon, lineHtml, setHtml } from "./util.js?v=05837727a1";
+import { api } from "./cloud.js?v=05837727a1";
 
 const TERMS = [5, 10, 15, 20, 25, 30];
 /** Zins je Zinsbindung, Abstand zu 10 Jahren in Prozentpunkten (Dr. Klein, 28.12.2026). 25 Jahre steht dort nicht, der Wert liegt zwischen 20 und 30. */

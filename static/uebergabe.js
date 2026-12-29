@@ -1,8 +1,8 @@
 // Eine Frage ins eigene Claude-Konto mitnehmen: Hier entsteht der Text, mit dem Claude antworten kann, ohne ImmoRadar zu sehen.
 // Was es daraufhin ändern soll, kommt als Link zurück (tun.js).
-import { count, fmtDay, fmtEur, fmtNum, offState, placeOf, rentKind, signed, coverOf } from "./util.js?v=fe9720a058";
-import { api } from "./cloud.js?v=fe9720a058";
-import { INQ, isSent, kindLabel, useKinds } from "./post.js?v=fe9720a058";
+import { count, fmtDay, fmtEur, fmtNum, offState, placeOf, rentKind, signed, coverOf } from "./util.js?v=05837727a1";
+import { api } from "./cloud.js?v=05837727a1";
+import { INQ, isSent, kindLabel, useKinds } from "./post.js?v=05837727a1";
 
 const OFFERS = 40;                  // so viele Angebote stehen höchstens in der Liste
 
@@ -53,9 +53,12 @@ function offerText(it) {
   ]);
 }
 
-function mailText(q) {
+/** Ein Entwurf ohne unseren Namen und unsere Telefonnummer. */
+const unsigned = (text, sign) => scrub(text.replace(sign || "\u0000", "").replace(/\n{3,}/g, "\n\n").trim());
+
+function mailText(q, sign) {
   const kinds = { antwort: "Antwort des Anbieters", automatisch: "Automatische Antwort", unzustellbar: "Nicht zustellbar", eigene: "Unsere E-Mail" };
-  return [`Gesendet am ${fmtDay(q.sent_at)}, Stand: ${INQ[q.shown_state]?.[0] || q.shown_state}.`, ...q.messages.slice(-4).map((m) => `${kinds[m.kind] || m.kind} vom ${fmtDay(m.received_at)}:\n${quoted(scrub(m.body, 1500))}`)].join("\n\n");
+  return [`Gesendet am ${fmtDay(q.sent_at)}, Stand: ${INQ[q.shown_state]?.[0] || q.shown_state}.`, ...q.messages.slice(-4).map((m) => `${kinds[m.kind] || m.kind} vom ${fmtDay(m.received_at)}:\n${quoted(scrub(m.body, 1500))}`), q.reply_draft && `Unsere Antwort als Entwurf, noch nicht gesendet, ohne Gruß und Namen:\n${unsigned(q.reply_draft.body, sign)}`].filter(Boolean).join("\n\n");
 }
 
 const WEIGHT = { kritisch: "Kritisch", pruefen: "Nachfragen", gut: "Gut", info: "Gut zu wissen" };
@@ -72,8 +75,8 @@ async function aboutOffer(uid, inq) {
   const [it, docs, evaluation] = await Promise.all([api(`/api/listings/${encodeURIComponent(uid)}/detail`), api("/api/documents"), api(`/api/auswertung/${encodeURIComponent(uid)}`)]);
   useKinds(docs.arten);
   const q = inq.items.find(sameObject(it)), d = inq.entwuerfe.find(sameObject(it)), files = (docs.items.find((x) => x.uid === uid)?.documents || []).filter((x) => x.kind !== "aussortiert");
-  const letter = d?.body && scrub(d.body.replace(inq.signatur || "\u0000", "").replace(/\n{3,}/g, "\n\n").trim());
-  return [section("Um dieses Angebot geht es", offerText(it)), section("Rechnung dazu", calcText(it)), section("Anfrage an den Anbieter", q ? (isSent(q) ? mailText(q) : `Noch nicht gesendet, Stand: ${INQ[q.shown_state]?.[0] || q.shown_state}.`) : letter ? `Noch nicht gesendet. Entwurf ohne Gruß und Namen:\n${letter}` : ""),
+  const letter = d?.body && unsigned(d.body, inq.signatur);
+  return [section("Um dieses Angebot geht es", offerText(it)), section("Rechnung dazu", calcText(it)), section("Anfrage an den Anbieter", q ? (isSent(q) ? mailText(q, inq.signatur) : `Noch nicht gesendet, Stand: ${INQ[q.shown_state]?.[0] || q.shown_state}.`) : letter ? `Noch nicht gesendet. Entwurf ohne Gruß und Namen:\n${letter}` : ""),
     section("Unterlagen", files.length ? `${count(files.length, "Datei liegt", "Dateien liegen")} in ImmoRadar, du siehst sie nicht: ${files.map((x) => `${x.name} (${kindLabel(x.kind)}${x.pages ? `, ${count(x.pages, "Seite", "Seiten")}` : ""})`).join(", ")}` : ""),
     section("Was darin steht, von Claude ausgewertet", quoted(evalText(evaluation))), section("Beschreibung des Anbieters", quoted(scrub(it.description)))];
 }
@@ -107,12 +110,13 @@ const LINKS = `Möchte ich etwas eintragen, ändern oder ansehen, gib mir dafür
 - Notiz: BASIS#tu/notiz?angebot=KENNUNG&text=Rückruf+am+Montag
 - Eigene Werte: BASIS#tu/werte?angebot=KENNUNG&kaltmiete=850&hausgeld=240&baujahr=1972&vermietet=ja (nur, was ich dir gesagt habe oder was sicher in Unterlagen steht)
 - Neue Wohnung: BASIS#tu/neu?titel=Drei+Zimmer&preis=215000&flaeche=68&zimmer=3&ort=Augsburg&plz=86150&kaltmiete=720&hausgeld=230&baujahr=1975&vermietet=ja&link=ADRESSE-DES-INSERATS (weglassen, was du nicht weißt)
+- Text an den Anbieter als Entwurf ablegen: BASIS#tu/entwurf?angebot=KENNUNG&text=Guten+Tag,%0A%0Avielen+Dank … (der ganze Text mit Anrede, aber ohne Gruß und Namen am Ende. Ist die Anfrage schon raus, wird er unsere Antwort, sonst ersetzt er den Text der Anfrage)
 - Angebot öffnen: BASIS#tu/zeigen?angebot=KENNUNG
 - Liste filtern: BASIS#tu/suchen?text=Augsburg&preis_bis=250000&flaeche_ab=50&vermietet=ja
 - Rechner ausfüllen: BASIS#tu/rechner?preis=300000&eigenkapital=60000&jahre=10&zins=4,2&tilgung=2
 - Bewertung ändern, gilt für alle: BASIS#tu/bewertung?verhandlung=10&zins=4,2&tilgung=2&ruecklage=1&mietausfall=2&mietspiegel=5&baujahr=1985&knapp=80&mindestpreis=800 (nur, was sich ändern soll; mietspiegel ist der Zu- oder Abschlag in Prozent)
 - Suche ändern, gilt für alle: BASIS#tu/suche?preis_ab=50000&preis_bis=400000&flaeche_ab=40&flaeche_bis=0&umkreis=30&dazwischen=ja&arten=wohnung,haus,mehrfamilienhaus&ort_dazu=Ulm&ort_weg=Augsburg&ohne_dazu=Dachgeschoss&ohne_weg=Mietkauf (nur, was sich ändern soll; 0 heißt egal)
-Schreib sie als [Auf die Merkliste setzen](Adresse) und setz die echte Kennung ein. Text in der Adresse kodierst du: + für ein Leerzeichen, %26 für &, %0A für eine neue Zeile, %28 und %29 für Klammern. Ohne meinen Klick ändert sich nichts, sag also nie, etwas sei schon eingetragen. Texte an Anbieter schreibst du mir einfach hin, ohne Gruß und Namen. Ich setze sie selbst in den Entwurf ein und sende selbst.`;
+Schreib sie als [Auf die Merkliste setzen](Adresse) und setz die echte Kennung ein. Text in der Adresse kodierst du: + für ein Leerzeichen, %26 für &, %0A für eine neue Zeile, %28 und %29 für Klammern. Ohne meinen Klick ändert sich nichts, sag also nie, etwas sei schon eingetragen. Texte an Anbieter schreibst du mir zuerst ganz hin und gibst mir darunter den Link dazu. Senden kann nur ich selbst. Schreib darin nichts über unsere Rechnung oder Preisvorstellung, wenn ich es nicht ausdrücklich will.`;
 
 function searchText({ werte: w, arten }) {
   const to = (low, high, show) => [low && `ab ${show(low)}`, high && `bis ${show(high)}`].filter(Boolean).join(" ") || "egal";

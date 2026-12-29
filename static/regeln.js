@@ -1,8 +1,8 @@
 // Einstellungen „Bewertung“ und „Suche“: womit gerechnet und wonach gesucht wird. Beides gilt für alle, die ImmoRadar benutzen.
 // Neue Werte der Rechnung gelten am Mac sofort. Online rechnet der Mac, deshalb gibt es dort „Übernehmen“.
-import { $, $$, esc, fmtEur, fmtNum, count, fmtWhen, fmtNext, icon, lineHtml, setHtml, toast, numberOf, names } from "./util.js?v=fe9720a058";
-import { CLOUD, api, macState } from "./cloud.js?v=fe9720a058";
-import { showErrors } from "./post.js?v=fe9720a058";
+import { $, $$, esc, fmtEur, fmtNum, count, fmtWhen, fmtNext, icon, lineHtml, setHtml, toast, numberOf, names } from "./util.js?v=05837727a1";
+import { CLOUD, api, macState } from "./cloud.js?v=05837727a1";
+import { showErrors } from "./post.js?v=05837727a1";
 
 let app = {};                           // Funktionen aus app.js
 let calc = null, search = null;         // was gilt, zuletzt geladen
