@@ -1,17 +1,23 @@
-// Gespräche mit Claude: eine Spalte rechts neben der Seite, auf schmalen Bildschirmen darüber. Gefragt und gerechnet wird
-// am Mac (chat.py). Online gehen Fragen als Änderung dorthin, die Antworten holt cloud.js verschlüsselt ab.
-import { $, esc, ago, icon, setHtml, toast, randomId } from "./util.js?v=0118aa3793";
-import { CLOUD, api, macState, person } from "./cloud.js?v=0118aa3793";
+// Gespräche mit Claude: eine Spalte rechts neben der Seite, auf schmalen Bildschirmen darüber.
+//   Wem das Abo gehört: Gefragt und gerechnet wird am Mac (chat.py). Online gehen Fragen als Änderung dorthin, die
+//   Antworten holt cloud.js verschlüsselt ab.
+//   Alle anderen fragen über ihr eigenes Claude-Konto: Hier entsteht der Text dafür, sie fügen ihn dort ein (uebergabe.js).
+import { $, esc, ago, copyText, fmtNext, icon, setHtml, toast, randomId } from "./util.js?v=46eed86a01";
+import { CLOUD, api, macState, person } from "./cloud.js?v=46eed86a01";
+import { briefing } from "./uebergabe.js?v=46eed86a01";
 
 const TAB = randomId();             // Claude öffnet Seiten nur in dem Tab, in dem gefragt wurde
 const store = { get: (k) => { try { return sessionStorage.getItem(k); } catch (_) { return null; } }, set: (k, v) => { try { sessionStorage.setItem(k, v); } catch (_) { /* egal */ } } };
 let app = {};                       // Funktionen aus app.js
-// id: das offene Gespräch, null = ein neues. sent: gerade abgeschickt, steht noch nicht im Stand vom Mac
-const talk = { open: false, id: null, view: null, list: [], ready: null, listing: false, about: true, sent: null, known: new Set(), timer: null, error: "" };
+// id: das offene Gespräch, null = ein neues. sent: gerade abgeschickt, steht noch nicht im Stand vom Mac. take: Frage für das eigene Konto
+const talk = { open: false, id: null, view: null, list: [], ready: null, owner: null, pause: null, listing: false, about: true, sent: null, take: null, known: new Set(), timer: null, error: "" };
 
 const docked = () => matchMedia("(min-width: 1100px)").matches;
 const working = () => !!talk.sent || talk.view?.stand === "arbeitet";
 const me = () => (CLOUD ? person() : talk.me);
+const owns = () => !CLOUD || (!!talk.owner && me() === talk.owner);
+/** Antwortet Claude hier, oder geht die Frage ins eigene Konto? */
+const direct = () => (CLOUD ? !!talk.ready && owns() : talk.ready !== false);
 
 // ------------------------------------------------------------------ Text von Claude: ein kleiner Teil von Markdown
 function inline(text) {
@@ -75,7 +81,7 @@ function partsHtml(parts, running) {
     if (p.art === "hinweis") out += `<p class="hint">${esc(p.text)}</p>`;
     if (p.art === "frage") {
       out += `<div class="ask"><h3>${p.punkte.length > 1 ? "Soll ich das machen?" : esc(p.punkte[0])}</h3>${p.punkte.length > 1 ? `<ul>${p.punkte.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
-        ${p.antwort ? `<p>${p.antwort === "ja" ? "Ja" : "Nein"}, ${esc(p.von)}</p>` : `<div class="actions"><button class="btn btn-primary" data-answer="ja">Ja</button><button class="btn" data-answer="nein">Nein</button></div>`}</div>`;
+        ${p.antwort ? `<p>${p.antwort === "ja" ? "Ja" : "Nein"}, ${esc(p.von)}</p>` : !direct() ? "<p>Noch nicht beantwortet</p>" : `<div class="actions"><button class="btn btn-primary" data-answer="ja">Ja</button><button class="btn" data-answer="nein">Nein</button></div>`}</div>`;
     }
   }
   flush(true);
@@ -86,12 +92,11 @@ const bubble = (m) => `<div class="chat-me">${m.wer !== me() ? `<small>${esc(m.w
 
 /** Was gerade geschieht, solange noch nichts zu lesen ist. */
 function waitText() {
-  if (!CLOUD) return "Denkt nach …";
-  if (!talk.sent && talk.view?.stand === "arbeitet") return "Denkt nach …";
+  if (!CLOUD || !talk.sent) return "Denkt nach …";
   if (!macState().on) return "Der Mac ist gerade aus. Claude antwortet, sobald er wieder an ist.";
-  return Date.now() - (talk.sent?.at || Date.now()) < 45e3 ? "Wird an den Mac geschickt. Das dauert ein paar Sekunden …"
-    : "Der Mac meldet sich gerade nicht, vermutlich schläft er. Claude antwortet, sobald er aufwacht. Du kannst die Seite so lange schließen.";
+  return asleep() ? "Der Mac meldet sich gerade nicht, vermutlich schläft er. Claude antwortet, sobald er aufwacht. Du kannst die Seite so lange schließen." : "Wird an den Mac geschickt. Das dauert ein paar Sekunden …";
 }
+const asleep = () => CLOUD && (!macState().on || Date.now() - (talk.sent?.at || Date.now()) >= 45e3);
 
 function talkHtml() {
   const v = talk.view, messages = [], busy = working();
@@ -103,30 +108,81 @@ function talkHtml() {
   const last = messages[messages.length - 1];
   const html = messages.map((m) => (m.wer ? bubble(m) : `<div class="chat-claude">${partsHtml(m.teile, busy && m === last)}</div>`));
   const quiet = busy && (last?.wer || !last?.teile?.some((p) => p.laeuft || (p.art === "text" && p === last.teile[last.teile.length - 1])));
-  if (quiet) html.push(`<p class="status busy wrap">${waitText()}</p>`);
-  if (v?.stand === "fehler" && !talk.sent) html.push(`<div class="notice err"><span>${esc(v.hinweis || "Das hat nicht geklappt")}.</span>${v.nur_lesen ? "" : '<button class="btn small" data-chat="nochmal">Nochmal</button>'}</div>`);
+  if (quiet) html.push(`<p class="status busy wrap">${waitText()}</p>${talk.sent && asleep() ? '<div class="actions"><button class="btn small" data-chat="mitnehmen">Stattdessen in der Claude-App fragen</button></div>' : ""}`);
+  if (v?.stand === "fehler" && !talk.sent) html.push(`<div class="notice err"><span>${esc(v.hinweis || "Das hat nicht geklappt")}.</span>${direct() ? '<button class="btn small" data-chat="nochmal">Nochmal</button>' : ""}</div>`);
   if (talk.error) html.push(`<div class="notice err"><span>${esc(talk.error)}</span></div>`);
-  if (v?.nur_lesen) html.push('<p class="hint">Dieses Gespräch stammt aus einer früheren Fassung und lässt sich nur noch lesen.</p>');
-  else if (v?.lang && !busy) html.push('<p class="hint">Dieses Gespräch ist lang, jede Frage kostet jetzt mehr. Für ein neues Thema fang am besten ein neues an.</p>');
+  if (v && !direct()) html.push(`<p class="hint">${owns() ? "Weiterschreiben geht wieder, sobald Claude am Mac verbunden ist." : `Dieses Gespräch hat ${esc(v.von)} geführt. Unter „Neu“ stellst du eigene Fragen.`}</p>`);
+  else if (v?.lang && !busy) html.push('<p class="hint">Dieses Gespräch ist lang, jede Frage braucht jetzt mehr vom Kontingent. Für ein neues Thema fang am besten ein neues an.</p>');
   return html;
 }
 
 const IDEAS = { angebot: ["Rechnet sich diese Wohnung?", "Was müsste sie kosten, damit es aufgeht?", "Was sollte ich den Anbieter fragen?"],
   unterlagen: ["Was steht Wichtiges in den Unterlagen?", "Welche Unterlagen fehlen noch?", "Kommt eine Sonderumlage auf uns zu?"],
-  sonst: ["Welche Wohnungen sind am nächsten dran?", "Was steht gerade an?", "Zeig mir Wohnungen in Augsburg bis 250.000 €"] };
+  sonst: ["Welche Wohnungen sind am nächsten dran?", "Was steht gerade an?"] };
+const LAST = { hier: "Zeig mir Wohnungen in Augsburg bis 250.000 €", dort: "Vergleich die Wohnungen auf der Merkliste" };
+
+const ideasHtml = (place) => `<div class="chat-ideas">${(place.uid && talk.about ? (place.ansicht === "unterlagen" ? IDEAS.unterlagen : IDEAS.angebot) : [...IDEAS.sonst, direct() ? LAST.hier : LAST.dort]).map((x) => `<button class="btn" data-idea>${x}</button>`).join("")}</div>`;
 
 function emptyHtml(place) {
-  if (talk.ready === false) {
-    return `<div class="chat-empty"><h3>Claude ist noch nicht verbunden</h3><p>${CLOUD ? "Das richtet ihr am Mac ein, unter Einstellungen → Claude. Danach könnt ihr hier fragen." : "Dafür braucht ihr einen Zugang bei Anthropic. Wie das geht, steht in den Einstellungen."}</p>
-      ${CLOUD ? "" : '<button class="btn btn-primary" data-chat="einrichten">Einrichten</button>'}</div>`;
+  if (!CLOUD && talk.ready === false) {
+    return `<div class="chat-empty"><h3>Claude ist noch nicht verbunden</h3><p>Dafür meldest du dich einmal mit deinem Claude-Konto an. Es läuft über dein Abo und kostet nichts extra.</p>
+      <button class="btn btn-primary" data-chat="einrichten">Einrichten</button></div>`;
   }
-  const ideas = place.uid && talk.about ? (place.ansicht === "unterlagen" ? IDEAS.unterlagen : IDEAS.angebot) : IDEAS.sonst;
-  return `<div class="chat-empty"><h3>Was möchtest du wissen?</h3><p>Claude prüft Angebote mit eurer Rechnung, spielt andere Preise und Zinsen durch, trägt Dinge ein und öffnet Seiten für dich.</p>
-    <div class="chat-ideas">${ideas.map((x) => `<button class="btn" data-idea>${x}</button>`).join("")}</div></div>`;
+  if (direct()) {
+    return `<div class="chat-empty"><h3>Was möchtest du wissen?</h3><p>Claude prüft Angebote mit eurer Rechnung, spielt andere Preise und Zinsen durch, trägt Dinge ein und öffnet Seiten für dich.</p>
+      ${talk.pause ? `<p class="status warn wrap">Dein Claude-Kontingent ist gerade aufgebraucht. Weiter geht es ${fmtNext(talk.pause, "ab")}.</p>` : ""}${ideasHtml(place)}</div>`;
+  }
+  return `<div class="chat-empty"><h3>Was möchtest du wissen?</h3><p>Du fragst über dein eigenes Claude-Konto, ein kostenloses reicht. Schreib hier deine Frage. ImmoRadar packt dazu, was Claude für die Antwort braucht, und du fügst alles dort ein.</p>
+    ${ideasHtml(place)}</div>`;
+}
+
+// ------------------------------------------------------------------ Die Frage ins eigene Claude-Konto mitnehmen
+const CLAUDE = "https://claude.ai/new";
+const paste = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘V" : "Strg+V";
+
+function takeHtml() {
+  const t = talk.take, asked = bubble({ wer: me(), text: t.question });
+  if (t.busy) return [asked, '<p class="status busy">Wird zusammengestellt …</p>'];
+  return [asked, `<div class="ask take"><h3>${t.copied ? "Kopiert. Jetzt weiter in Claude" : "Fast fertig"}</h3>
+      <ol>${t.copied ? "" : `<li>Kopier zuerst den Text. <button class="btn small" data-chat="kopieren">Text kopieren</button></li>`}
+        <li><a class="btn ${t.copied ? "btn-primary" : ""}" href="${CLAUDE}" target="_blank" rel="noopener noreferrer">Claude öffnen</a></li>
+        <li>Dort einfügen${matchMedia("(hover: hover)").matches ? ` (${paste})` : ""} und senden. Wird der Text zu einem Anhang, schreib „Los“ dazu.</li>
+        <li>Rückfragen stellst du gleich dort weiter. Schlägt Claude eine Änderung vor, klick auf den Link. ImmoRadar fragt dich noch einmal, bevor etwas passiert.</li></ol></div>`,
+    `<div class="take-more"><details class="fold"><summary>Text ansehen${icon("chevron")}</summary><textarea class="take-text" readonly aria-label="Text für Claude">${esc(t.text)}</textarea></details>${t.copied ? '<button type="button" class="link" data-chat="kopieren">Nochmal kopieren</button>' : ""}</div>`,
+    `<p class="hint">Darin stehen ${t.uid ? "Angaben, Rechnung, Notizen, E-Mails und Auswertung zu diesem Angebot" : "eure Angebote und offenen Anfragen"}, ohne E-Mail-Adressen und Telefonnummern. Ob Anthropic daraus lernen darf, stellst du in deinem Konto unter Datenschutz ein.</p>`];
+}
+
+/** Muss direkt beim Klick laufen, sonst darf die Seite nicht kopieren. */
+async function handOver(question) {
+  question = question.trim();
+  if (!question || talk.take?.busy) return;
+  const place = app.place(), take = { question, uid: talk.about ? place.uid : null, busy: true }, text = briefing(question, take), copying = copyText(text);
+  Object.assign(talk, { take, listing: false, error: "" });
+  $("#chat-text").value = "";
+  grow();
+  render();
+  try {
+    take.text = await text;
+    Object.assign(take, { copied: await copying, busy: false });
+  } catch (e) {
+    Object.assign(talk, { take: null, error: e.message });
+    $("#chat-text").value = question;
+    grow();
+  }
+  render();
+  $("#chat-body").scrollTop = 0;
+}
+
+async function copyAgain() {
+  const t = talk.take, ok = await copyText(t.text);
+  if (ok) { t.copied = true; render(); toast("Kopiert"); return; }
+  $("#chat .fold").open = true;             // der Browser erlaubt es nicht: zum Selbstkopieren markieren
+  $("#chat .take-text").select();
+  toast("Dein Browser lässt das nicht zu. Der Text ist markiert, kopier ihn von Hand.", 6000);
 }
 
 const listHtml = () => `<div class="chat-list">${talk.list.map((c) => `<div class="row"><button class="row-main" data-talk="${esc(c.id)}"><span class="row-title">${esc(c.titel)}</span><span class="row-sub">${esc(c.von)} · ${ago(c.am)}</span></button>
-    <button class="icon-btn" data-delete="${esc(c.id)}" aria-label="Gespräch löschen" title="Löschen">${icon("close")}</button></div>`).join("") || '<div class="chat-empty"><p>Noch keine Gespräche.</p></div>'}</div>`;
+    ${owns() ? `<button class="icon-btn" data-delete="${esc(c.id)}" aria-label="Gespräch löschen" title="Löschen">${icon("close")}</button>` : ""}</div>`).join("") || '<div class="chat-empty"><p>Noch keine Gespräche.</p></div>'}</div>`;
 
 /** Nur anfassen, was sich geändert hat: So bleibt markierter Text markiert, und nichts springt. */
 function patchList(box, parts) {
@@ -143,19 +199,22 @@ function render() {
   document.documentElement.classList.toggle("chat-on", talk.open);
   $("#chat-open").classList.toggle("active", talk.open);
   if (!talk.open) return;
-  const fresh = !talk.view && !talk.sent, follow = body.scrollHeight - body.scrollTop - body.clientHeight < 60 || body.dataset.talk !== String(talk.id);
+  const fresh = !talk.view && !talk.sent, reading = !!talk.view && !direct(), follow = body.scrollHeight - body.scrollTop - body.clientHeight < 60 || body.dataset.talk !== String(talk.id);
   $("#chat-title").textContent = talk.listing ? "Gespräche" : talk.view?.titel || "Claude";
-  $("#chat [data-chat=liste]").classList.toggle("active", talk.listing);
-  patchList(body, talk.listing ? [listHtml()] : fresh && !talk.error ? [talk.id && talk.ready !== false ? '<p class="status busy">Wird geladen …</p>' : emptyHtml(place)] : talkHtml());
-  $("#chat-form").hidden = talk.listing || talk.ready === false || !!talk.view?.nur_lesen;
+  const list = $("#chat [data-chat=liste]");
+  list.classList.toggle("active", talk.listing);
+  list.hidden = !direct() && !talk.list.length;
+  patchList(body, talk.listing ? [listHtml()] : talk.take ? takeHtml() : fresh && !talk.error ? [(CLOUD && talk.ready == null) || talk.id ? '<p class="status busy">Wird geladen …</p>' : emptyHtml(place)] : talkHtml());
+  $("#chat-form").hidden = talk.listing || reading || (!CLOUD && talk.ready === false);
+  $("#chat-send").title = direct() ? "Senden" : "Für Claude zusammenstellen";
   const chip = place.uid && talk.about ? place.label : "";
   setHtml($("#chat-about"), chip ? `<span>${esc(chip)}</span><button type="button" class="icon-btn" data-chat="ohne" aria-label="Ohne dieses Angebot fragen" title="Ohne dieses Angebot fragen">${icon("close")}</button>` : "");
   $("#chat-about").hidden = !chip;
-  $("#chat-send").hidden = working() && !talk.sent;
-  $("#chat-send").disabled = !!talk.sent;
-  $("#chat-stop").hidden = !working() || !!talk.sent;
+  $("#chat-send").hidden = working() && !talk.sent && !talk.take;
+  $("#chat-send").disabled = talk.take ? talk.take.busy : !!talk.sent;
+  $("#chat-stop").hidden = !working() || !!talk.sent || !!talk.take;
   body.dataset.talk = String(talk.id);
-  if (follow && !talk.listing) body.scrollTop = body.scrollHeight;
+  if (follow && !talk.listing && !talk.take) body.scrollTop = body.scrollHeight;
 }
 
 // ------------------------------------------------------------------ Was Claude auf der Seite tut
@@ -209,8 +268,7 @@ async function load() {
 async function loadList() {
   const r = await api("/api/chats").catch(() => null);
   if (!r) return;
-  talk.list = r.chats; talk.ready = r.bereit; talk.me = r.ich;
-  if (CLOUD && !r.bereit && !talk.open) $("#chat-open").hidden = true; else $("#chat-open").hidden = false;
+  Object.assign(talk, { list: r.chats, ready: r.bereit, owner: r.fuer, pause: r.pause, me: r.ich });
   render();
 }
 
@@ -220,13 +278,13 @@ function plan(soon = false) {
   if (!talk.open && !working()) return;
   const ms = soon ? 50 : working() ? (CLOUD ? 3000 : document.hidden ? 1500 : 350) : CLOUD ? 30e3 : 5000;
   talk.timer = setTimeout(async () => {
-    try { if (!document.hidden || working()) await load(); if (talk.sent) render(); } catch (e) { if (!talk.view && !talk.sent) { talk.id = null; render(); } }      // inzwischen gelöscht
+    try { if (!document.hidden || working()) await load(); if (talk.sent) render(); else if (!soon && !working() && !document.hidden) await loadList(); } catch (e) { if (!talk.view && !talk.sent) { talk.id = null; render(); } }      // inzwischen gelöscht
     plan();
   }, ms);
 }
 
 function show(id) {
-  Object.assign(talk, { id, view: null, sent: null, listing: false, error: "", known: new Set() });
+  Object.assign(talk, { id, view: null, sent: null, take: null, listing: false, error: "", known: new Set() });
   store.set("immo_chat", id || "");
   render();
   plan(true);
@@ -236,6 +294,7 @@ function show(id) {
 const change = (how, body = {}) => api(`/api/chats/${talk.id}/${how}`, { method: "POST", body: JSON.stringify({ ...body, tab: TAB }) });
 
 async function send(text) {
+  if (!direct() || talk.take) { handOver(text); return; }
   text = text.trim();
   if (!text || talk.sent || talk.view?.stand === "arbeitet") return;
   const place = app.place(), id = randomId();
@@ -291,7 +350,7 @@ export function openChat({ about = false } = {}) {
   talk.open = true;
   $("#chat-open").classList.remove("news");
   store.set("immo_chat_offen", "1");
-  if (about && !working()) { talk.about = true; if (talk.view?.nachrichten.length || talk.listing) show(null); }
+  if (about && !working()) { talk.about = true; if (talk.view?.nachrichten.length || talk.listing || talk.take) show(null); }
   render();
   loadList();
   plan(true);
@@ -328,6 +387,8 @@ export function initChat(functions) {
     if (d.chat === "ohne") { talk.about = false; render(); field.focus(); }
     if (d.chat === "nochmal") act("nochmal");
     if (d.chat === "stopp") act("stopp");
+    if (d.chat === "mitnehmen") handOver(talk.sent.text);
+    if (d.chat === "kopieren") copyAgain();
     if (d.chat === "einrichten") { if (!docked()) close(); app.setView("claude"); }
   });
   $("#chat-form").addEventListener("submit", (e) => { e.preventDefault(); send(field.value); });
@@ -339,10 +400,7 @@ export function initChat(functions) {
   document.addEventListener("visibilitychange", () => { if (!document.hidden && (talk.open || working())) plan(true); });
   talk.id = store.get("immo_chat") || null;
   talk.open = store.get("immo_chat_offen") === "1" && docked();
-  if (!CLOUD) $("#chat-open").hidden = false;
   loadList();
   if (talk.open) { render(); plan(true); }
 }
-/** Lässt sich hier fragen? */
-export const chatReady = () => !!talk.ready;
 export const chatChanged = () => loadList();

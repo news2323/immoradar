@@ -1,14 +1,13 @@
 // Unterlagen → ein Angebot: Auswertung durch Claude und alle Dateien auf einer eigenen Seite. Gelesen wird am Mac
 // (auswertung.py), hier steht das Ergebnis. Jede Fundstelle öffnet die Datei auf der richtigen Seite.
-import { $, esc, fmtEur, fmtWhen, count, icon, setHtml, toast, coverOf } from "./util.js?v=0118aa3793";
-import { CLOUD, api, macState, refresh } from "./cloud.js?v=0118aa3793";
-import { bindDocs, docsHtml, factsOf, openDoc, remember, showInquiry, prepareReply, canReply } from "./post.js?v=0118aa3793";
+import { $, esc, fmtEur, fmtWhen, copyText, count, icon, setHtml, toast, coverOf } from "./util.js?v=46eed86a01";
+import { CLOUD, api, macState, person, refresh } from "./cloud.js?v=46eed86a01";
+import { bindDocs, docsHtml, factsOf, openDoc, remember, showInquiry, prepareReply, canReply, knowInquiries } from "./post.js?v=46eed86a01";
 
 let app = {};
 const page = { uid: null, it: null, data: null, timer: null };
 export const openObject = () => (page.uid && page.it ? { uid: page.uid, label: `${page.it.municipality || page.it.city || "Angebot"}, ${fmtEur(page.it.price)}` } : null);
 
-const dollars = (x) => `${x.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
 const pages = (n) => count(n, "Seite", "Seiten");
 const nameOf = (id) => page.it.documents.find((d) => d.id === id)?.name;
 const later = (text) => (CLOUD ? `${text} ${macState().on ? "Das dauert ein paar Minuten." : "Das passiert, sobald der Mac wieder an ist."}` : text);
@@ -38,8 +37,8 @@ function calcHtml(c) {
 }
 
 function resultHtml(d) {
-  const r = d.ergebnis, busy = d.stand === "laeuft";
-  const more = d.neu.length && !busy ? `<div class="hint-box"><p><b>${count(d.neu.length, "neue Datei ist", "neue Dateien sind")} noch nicht dabei.</b> ${d.zu_lesen ? `Dazunehmen kostet etwa ${dollars(d.kosten)}.` : ""}</p><button class="btn small" data-act="auswerten">Dazunehmen</button></div>` : "";
+  const r = d.ergebnis;
+  const more = d.neu.length && !["laeuft", "wartet"].includes(d.stand) ? `<div class="hint-box"><p><b>${count(d.neu.length, "neue Datei ist", "neue Dateien sind")} noch nicht dabei.</b>${d.seiten ? ` Das sind ${pages(d.seiten)}.` : ""}</p>${d.bereit ? '<button class="btn small" data-act="auswerten">Dazunehmen</button>' : ""}</div>` : "";
   const values = r.zahlen.map((z) => `<div class="line"><span>${esc(z.bezeichnung)}${z.hinweis ? `<small>${esc(z.hinweis)}</small>` : ""}</span><b>${esc(z.betrag)}<small>${sourceHtml(z.quelle)}</small></b></div>`).join("");
   const missing = r.fehlt.map((x) => `<li><span class="dot ${x.wichtig ? "warn" : ""}"></span><div><b>${esc(x.was)}</b><p>${esc(x.warum)}</p></div></li>`).join("");
   return `<p class="dossier-sum">${esc(r.fazit)}</p>${more}
@@ -53,18 +52,24 @@ function resultHtml(d) {
     <p class="hint">Claude hat das aus den Dateien gelesen, ihr entscheidet. Der Mac hat jedes Zitat auf seiner Seite gesucht; wo er es nicht gefunden hat, ist die Fundstelle orange. Lasst Wichtiges vor dem Kauf von Fachleuten prüfen.</p>`;
 }
 
+/** Warum hier niemand „Auswerten“ klicken kann: Claude ist nicht verbunden, oder es ist das Abo von jemand anderem. */
+function whyNot(d) {
+  const own = `<div class="actions wrap"><button class="btn" data-act="chat">In Claude fragen</button></div>`;
+  if (d.fuer && d.fuer !== person() && CLOUD) return `<p>Ausgewertet wird über das Claude-Abo von ${esc(d.fuer)}, deshalb kann das nur ${esc(d.fuer)} starten. Willst du nicht warten, lade die Dateien unten herunter und häng sie in deinem eigenen Claude-Konto an.</p>${own}`;
+  return CLOUD ? `<p>Dafür muss Claude am Mac verbunden sein, unter Einstellungen → Claude.</p>${own}` : '<p>Dafür meldest du dich einmal mit deinem Claude-Konto an.</p><div class="actions"><button class="btn btn-primary" data-act="einrichten">Einrichten</button></div>';
+}
+
 function evalHtml() {
-  const d = page.data, busy = d.stand === "laeuft", ready = d.bereit, n = d.lesbar;
-  const cost = d.zu_lesen ? `${pages(d.seiten)}, kostet etwa ${dollars(d.kosten)}` : `kostet etwa ${dollars(d.kosten)}`;
-  const connect = `<p>Dafür muss Claude erst verbunden sein.${CLOUD ? " Das geht am Mac unter Einstellungen → Claude." : ""}</p>${CLOUD ? "" : '<div class="actions"><button class="btn btn-primary" data-act="einrichten">Einrichten</button></div>'}`;
-  const state = busy ? `<p class="status busy wrap">${esc(d.schritt || "Wird vorbereitet")} …</p>` : d.stand === "fehler" ? `<div class="notice err"><span>${esc(d.hinweis || "Das hat nicht geklappt")}.</span>${ready ? '<button class="btn small" data-act="auswerten">Nochmal</button>' : ""}</div>` : "";
+  const d = page.data, busy = d.stand === "laeuft", waits = d.stand === "wartet", ready = d.bereit, n = d.lesbar;
+  const state = busy ? `<p class="status busy wrap">${esc(d.schritt || "Wird vorbereitet")} …</p>` : waits ? `<p class="status warn wrap">${esc(d.hinweis || "Wartet auf das Kontingent")}. Die Auswertung macht dann von selbst weiter.</p>`
+    : d.stand === "fehler" ? `<div class="notice err"><span>${esc(d.hinweis || "Das hat nicht geklappt")}.</span>${ready ? '<button class="btn small" data-act="auswerten">Nochmal</button>' : ""}</div>` : "";
   const head = `<div class="block-head"><h3>Auswertung</h3>${d.ergebnis ? `<span class="row-sub">${fmtWhen(d.am)}${d.von ? `, von ${esc(d.von)}` : ""}</span>` : ""}
-    <div class="actions">${d.ergebnis ? `${app.chatReady() ? '<button class="btn small" data-act="chat">Mit Claude besprechen</button>' : ""}${busy || !ready ? "" : '<button class="btn small" data-act="neu">Neu auswerten</button>'}` : ""}</div></div>`;
+    <div class="actions">${d.ergebnis ? `<button class="btn small" data-act="chat">Mit Claude besprechen</button>${busy || waits || !ready ? "" : '<button class="btn small" data-act="neu">Neu auswerten</button>'}` : ""}</div></div>`;
   if (d.ergebnis) return head + state + resultHtml(d);
-  if (busy || d.stand === "fehler") return head + state;
+  if (state) return head + state;
   if (!n) return `${head}<p>Sobald Dateien da sind, liest Claude sie, schreibt die wichtigen Zahlen und Auffälligkeiten heraus und sagt, was noch fehlt.</p>`;
   return `${head}<p>Claude liest ${n === 1 ? "die Datei" : `die ${n} Dateien`}, schreibt die wichtigen Zahlen und Auffälligkeiten heraus, jede mit Fundstelle, und sagt, was noch fehlt und was ihr fragen solltet.</p>
-    ${ready ? `<div class="actions wrap"><button class="btn btn-primary" data-act="auswerten">Auswerten</button><span class="hint">${cost}</span></div>` : connect}`;
+    ${ready ? `<div class="actions wrap"><button class="btn btn-primary" data-act="auswerten">Auswerten</button><span class="hint">${d.seiten ? `${pages(d.seiten)}, kostet nichts extra` : "Kostet nichts extra"}</span></div>` : whyNot(d)}`;
 }
 
 /** Unter jeder Datei: was darin steht. */
@@ -91,7 +96,7 @@ function render() {
 
 async function load(items = null) {
   const { uid } = page;
-  const [docs, data] = await Promise.all([items || api("/api/documents"), api(`/api/auswertung/${encodeURIComponent(uid)}`)]);
+  const [docs, data] = await Promise.all([items || api("/api/documents"), api(`/api/auswertung/${encodeURIComponent(uid)}`), knowInquiries()]);
   if (page.uid !== uid) return;
   const it = (docs.items || docs).find((x) => x.uid === uid);
   if (!it) { app.setView("unterlagen"); return; }
@@ -100,7 +105,7 @@ async function load(items = null) {
   render();
   app.chatPlace();
   clearTimeout(page.timer);
-  if (data.stand === "laeuft") page.timer = setTimeout(async () => { try { if (CLOUD) await refresh(); if (page.uid === uid && !$("#doc-page").hidden) await load(); } catch (_) { /* nächster Versuch folgt */ } }, CLOUD ? 15e3 : 1500);
+  if (["laeuft", "wartet"].includes(data.stand)) page.timer = setTimeout(async () => { try { if (CLOUD) await refresh(); if (page.uid === uid && !$("#doc-page").hidden) await load(); } catch (_) { /* nächster Versuch folgt */ } }, CLOUD ? 15e3 : data.stand === "wartet" ? 30e3 : 1500);
 }
 
 /** items: die Liste, falls sie gerade geladen wurde. */
@@ -112,7 +117,7 @@ export function leaveObject() { clearTimeout(page.timer); page.uid = null; }
 
 async function start(again) {
   const d = page.data;
-  if (again && !confirm(`Alle ${d.lesbar} Dateien noch einmal lesen? Das kostet noch einmal ungefähr so viel wie beim ersten Mal. Neue Dateien nimmt „Dazunehmen“ allein dazu.`)) return;
+  if (again && !confirm(`Alle ${d.lesbar} Dateien noch einmal lesen? Das braucht noch einmal ungefähr so viel von deinem Kontingent wie beim ersten Mal. Neue Dateien nimmt „Dazunehmen“ allein dazu.`)) return;
   try {
     await api(`/api/auswertung/${encodeURIComponent(page.uid)}`, { method: "POST", body: JSON.stringify({ neu: !!again }) });
     if (CLOUD) toast(later("Der Mac wertet die Unterlagen aus."), 4000);
@@ -135,7 +140,7 @@ export function initDossier(functions) {
     if (act === "chat") app.openChat({ about: true });
     if (act === "einrichten") app.setView("claude");
     const text = d?.ergebnis?.fragen.map((q, i) => `${i + 1}. ${q}`).join("\n");
-    if (act === "kopieren") navigator.clipboard.writeText(text).then(() => toast("Fragen kopiert"), () => toast("Kopieren ging nicht"));
+    if (act === "kopieren") copyText(text).then((ok) => toast(ok ? "Fragen kopiert" : "Kopieren ging nicht"));
     if (act === "antworten") prepareReply(page.uid, text);
     if (act === "werte") {
       try {

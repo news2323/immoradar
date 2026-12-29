@@ -1,12 +1,13 @@
 // ImmoRadar Dashboard – ohne Build-Schritt, reines ES-Modul.
 // Derselbe Code läuft am Mac und online; woher die Daten kommen, regelt cloud.js.
-import { $, $$, esc, fmtEur, fmtNum, pct, count, ago, fmtDate, fmtWhen, icon, lineHtml, setHtml, toast, placeOf, realPhoto, keyword, coverOf, isNew, offState, lastSeen, offerHtml, offersHead, shownOffers, names } from "./util.js?v=0118aa3793";
-import { CLOUD, api, refresh, macState, person, logout, NeedLogin, showLogin } from "./cloud.js?v=0118aa3793";
-import { initPost, loadInquiries, loadDocuments, drawerDocs, inquiryPanel, showInquiry, closeViewer, isWriting } from "./post.js?v=0118aa3793";
-import { initCalculator, showCalculator, financePanel, fillCalculator } from "./rechner.js?v=0118aa3793";
-import { initDossier, showObject, leaveObject, openObject } from "./auswertung.js?v=0118aa3793";
-import { initChat, openChat, chatPlace, chatReady, chatChanged } from "./chat.js?v=0118aa3793";
-import { initStart, loadStart, renderNumbers, countsOf, topLabel, troubleOf } from "./start.js?v=0118aa3793";
+import { $, $$, esc, fmtEur, fmtNum, pct, count, ago, fmtDate, fmtWhen, icon, lineHtml, setHtml, toast, placeOf, realPhoto, keyword, coverOf, isNew, offState, lastSeen, offerHtml, offersHead, shownOffers, names } from "./util.js?v=46eed86a01";
+import { CLOUD, api, refresh, macState, person, logout, NeedLogin, showLogin } from "./cloud.js?v=46eed86a01";
+import { initPost, loadInquiries, loadDocuments, drawerDocs, inquiryPanel, showInquiry, closeViewer, isWriting } from "./post.js?v=46eed86a01";
+import { initCalculator, showCalculator, financePanel, fillCalculator } from "./rechner.js?v=46eed86a01";
+import { initDossier, showObject, leaveObject, openObject } from "./auswertung.js?v=46eed86a01";
+import { initChat, openChat, chatPlace, chatChanged } from "./chat.js?v=46eed86a01";
+import { initLinks, openLink, addOffer } from "./tun.js?v=46eed86a01";
+import { initStart, loadStart, renderNumbers, countsOf, topLabel, troubleOf } from "./start.js?v=46eed86a01";
 
 let online = null, send = null, claude = null;          // Einstellungen „Online-Zugang“, „Anfragen“ und „Claude“, gibt es nur am Mac
 let first = null;                       // die ersten Zahlen; bis sie da sind, stehen Platzhalter auf der Seite
@@ -101,13 +102,18 @@ function setView(view, uid = null) {
   else if (view === "unterlagen") showDocuments().catch(problem);
   else if (view === "online") online.loadOnline(() => state.view === "online").catch(problem);
   else if (view === "versand") send.loadSend(() => state.view === "versand").catch(problem);
-  else if (view === "claude") claude.loadClaude().catch(problem);
+  else if (view === "claude") claude.loadClaude(() => state.view === "claude").catch(problem);
   else if (view === "quellen") { renderSources(); loadRuns(); }
   else if (view === "bewertung") renderRules();
   history.replaceState(null, "", `#${view}${uid ? `/${encodeURIComponent(uid)}` : ""}`);
   chatPlace();
 }
-const goHash = () => { const [view, uid] = location.hash.slice(1).split("/"); setView(view, uid ? decodeURIComponent(uid) : null); };
+function goHash() {
+  const { hash } = location;
+  if (hash.startsWith("#tu/")) { setView(state.view); openLink(hash); return; }        // danach steht wieder die Adresse der Seite da
+  const [view, uid] = hash.slice(1).split("/");
+  setView(view, uid ? decodeURIComponent(uid) : null);
+}
 
 /** Seite „Unterlagen“: die Liste oder ein einzelnes Angebot. */
 async function showDocuments() {
@@ -266,11 +272,7 @@ async function mark(uid, change, before = null) {
   for (const it of [shownOffers.get(uid), state.items.find((x) => x.uid === uid)]) if (it) Object.assign(it, now);
   refreshStats();
   if (!before) return now;
-  const undo = { label: "Rückgängig", run: async () => {
-    await mark(uid, before);
-    if (state.open === uid) openDrawer(uid, state.trail);
-    if (state.view === "uebersicht") showStart().catch(problem); else if (VIEWS[state.view].section === "angebote") loadListings(true);
-  } };
+  const undo = { label: "Rückgängig", run: async () => { await mark(uid, before); showAgain(uid); } };
   if (change.gemerkt) markedToast(r);
   else if (change.gemerkt === false) toast("Von der Merkliste genommen", 6000, undo);
   else if (change.user_status === "verworfen") toast(before.gemerkt ? "Verworfen und von der Merkliste genommen" : "Angebot verworfen", 6000, undo);
@@ -373,7 +375,7 @@ function verdictOf(qc) {
 
 function checkPanel(it) {
   const qc = it.quickcheck;
-  if (!qc) return `<section class="panel check"><h3>Rechnung</h3><p class="desc">Ohne Preis und Wohnfläche nicht berechenbar.</p></section>`;
+  if (!qc) return `<section class="panel check"><h3>Rechnung<button class="link" data-ask>Mit Claude prüfen</button></h3><p class="desc">Ohne Preis und Wohnfläche nicht berechenbar.</p></section>`;
   const p = qc.params || {}, c = coverOf(it, nearFrom());
   const de = (v) => String(v).replace(".", ","), share = (v) => `${de(+(v * 100).toFixed(2))} %`, month = (v) => `${fmtEur(v)} / Mon.`;
   const kind = qc.rent_own ? "Kaltmiete, selbst eingetragen" : qc.rent_basis_kind === "ist" ? "Kaltmiete laut Inserat" : qc.rent_estimated_from_neighbour ? "Kaltmiete, geschätzt" : "Kaltmiete laut Mietspiegel";
@@ -388,7 +390,7 @@ function checkPanel(it) {
     qc.hausgeld ? `Hausgeld ${it.own_values?.hausgeld == null ? "laut Inserat" : "selbst eingetragen"}: ${month(qc.hausgeld)}` : "",
   ].filter(Boolean);
   return `<section class="panel check">
-    <h3>Rechnung${chatReady() ? '<button class="link" data-ask>Mit Claude prüfen</button>' : ""}</h3>
+    <h3>Rechnung<button class="link" data-ask>Mit Claude prüfen</button></h3>
     <div class="check-top ${c.cls}">${c.percent == null ? "" : `<span class="check-num">${c.percent} %</span>`}<p>${verdictOf(qc)}</p></div>
     ${qc.rent_net != null ? bar("Miete nach Ausfallwagnis", qc.rent_net, `rent ${c.cls}`) + bar("Kosten", qc.cost_month, "") : ""}
     ${qc.rent_note ? `<p class="caution"><b>Vor dem Kauf prüfen:</b> ${esc(qc.rent_note)}.</p>` : ""}
@@ -429,10 +431,13 @@ function ownHtml(it) {
 
 /** Eigene Werte speichern und das Angebot mit der neuen Rechnung zeigen. */
 async function saveOwn(uid, werte) {
-  try {
-    const r = await api(`/api/listings/${encodeURIComponent(uid)}/werte`, { method: "PUT", body: JSON.stringify({ werte }) });
-    toast(r.ausstehend ? `Gespeichert. ${macState().on ? "Neu gerechnet wird in den nächsten Minuten." : "Neu gerechnet wird, sobald der Mac wieder an ist."}` : "Übernommen und neu gerechnet", 4000);
-  } catch (e) { toast(e.message, 5000); return; }
+  const r = await api(`/api/listings/${encodeURIComponent(uid)}/werte`, { method: "PUT", body: JSON.stringify({ werte }) });
+  toast(r.ausstehend ? `Gespeichert. ${macState().on ? "Neu gerechnet wird in den nächsten Minuten." : "Neu gerechnet wird, sobald der Mac wieder an ist."}` : "Übernommen und neu gerechnet", 4000);
+  showAgain(uid);
+}
+
+/** Ein Angebot hat sich geändert: offene Details, Zahlen und Listen neu laden. */
+function showAgain(uid) {
   if (state.open === uid) openDrawer(uid, state.trail);
   refreshStats();
   if (state.view === "uebersicht") showStart().catch(problem); else if (VIEWS[state.view].section === "angebote") loadListings(true);
@@ -531,7 +536,7 @@ function bindDrawer(it) {
   const uid = it.uid;
   $("#drawer-close").onclick = closeDrawer;
   drawerDocs(uid).catch(problem);
-  if ($("#drawer [data-ask]")) $("#drawer [data-ask]").onclick = () => openChat({ about: true });
+  $("#drawer [data-ask]").onclick = () => openChat({ about: true });
   $$("#drawer [data-turn]").forEach((b) => (b.onclick = () => { const g = $("#gallery"); g.scrollBy({ left: b.dataset.turn * g.clientWidth, behavior: "smooth" }); }));
   $("#drawer .fold[data-fold]")?.addEventListener("toggle", (e) => remembered.set("immo_rechnung", e.target.open ? "1" : "0"));
   $("#mine").onclick = async (e) => {
@@ -844,7 +849,7 @@ async function init() {
   bindTuner();
   const openObjectPage = (uid) => { closeDrawer(); setView("unterlagen", uid); };
   initPost({ openDrawer, closeDrawer, refreshStats, setView, setSub, showObject: openObjectPage });
-  initDossier({ openDrawer, refreshStats, setView, chatPlace, chatReady, openChat });
+  initDossier({ openDrawer, refreshStats, setView, chatPlace, openChat });
   initCalculator({ closeDrawer, setView });
   initStart({ showGroup, reload: () => { refreshStats(); showStart().catch(problem); } });
   if (CLOUD) $$("#set-tabs .pill").filter((b) => VIEWS[b.dataset.go].local).forEach((b) => b.remove());
@@ -854,8 +859,14 @@ async function init() {
     send.initSend();
     claude.initClaude({ chatChanged });
   }
-  initChat({ openDrawer, closeDrawer, setView, showInquiry, showFiltered, changed, place, showObject: openObjectPage,
-    fillCalculator: (values) => fillCalculator(values).then(() => setView("rechner")).catch(problem) });
+  const go = { openDrawer, showInquiry, showFiltered, showObject: openObjectPage, fillCalculator: (values) => fillCalculator(values).then(() => setView("rechner")).catch(problem) };
+  const after = (uid) => { state.open = uid; showAgain(uid); };         // danach zeigen, was jetzt gilt
+  initChat({ ...go, closeDrawer, setView, changed, place });
+  initLinks({ ...go, added: after,
+    mark: async (it, change) => { await mark(it.uid, change, mineOf(it)); after(it.uid); },
+    note: async (it, notes) => { await api(`/api/listings/${encodeURIComponent(it.uid)}`, { method: "PATCH", body: JSON.stringify({ notes }) }); toast("Notiz gespeichert"); after(it.uid); },
+    saveOwn: async (it, werte) => { state.open = it.uid; await saveOwn(it.uid, werte); } });
+  $("#offer-add").addEventListener("click", () => addOffer());
   document.addEventListener("click", (e) => {
     const go = e.target.closest("[data-go]")?.dataset.go;
     if (go) setView(go);

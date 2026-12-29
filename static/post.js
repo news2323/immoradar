@@ -1,6 +1,6 @@
 // E-Mails und Unterlagen: Seiten „Anfragen“ (Entwürfe und Gesendetes) und „Unterlagen“, Dateiansicht, beides auch im Angebot.
-import { $, $$, esc, fmtEur, fmtNum, fmtDay, fmtSize, fmtWhen, ago, count, icon, chevron, isNew, setHtml, toast, randomId, wakeHelper, offState } from "./util.js?v=0118aa3793";
-import { CLOUD, api, macState, uploadFile, fileUrl } from "./cloud.js?v=0118aa3793";
+import { $, $$, esc, fmtEur, fmtNum, fmtDay, fmtSize, fmtWhen, ago, count, icon, chevron, isNew, setHtml, toast, randomId, wakeHelper, offState } from "./util.js?v=46eed86a01";
+import { CLOUD, api, macState, uploadFile, fileUrl } from "./cloud.js?v=46eed86a01";
 
 let app = {};           // Funktionen aus app.js: openDrawer, closeDrawer, refreshStats, setView, setSub
 const later = () => (CLOUD ? (macState().on ? "Wird in den nächsten Minuten übernommen" : "Wird übernommen, sobald der Mac wieder an ist") : "Gespeichert");
@@ -150,6 +150,9 @@ async function fetchInquiries() {
   for (const uid of inq.edits.keys()) if (!r.entwuerfe.some((d) => d.uid === uid)) inq.edits.delete(uid);      // inzwischen gesendet oder verworfen
   return changed;
 }
+
+/** Für Seiten, die nur wissen wollen, ob es zu einem Angebot schon eine Anfrage gibt. */
+export const knowInquiries = () => (shown ? null : fetchInquiries());
 
 /** always=false: nur neu zeichnen, wenn es etwas Neues gibt. */
 export async function loadInquiries(always = true) {
@@ -608,7 +611,7 @@ export async function inquiryPanel(it) {
     box.innerHTML = `${head('<button class="link" data-show>Zur Anfrage</button>')}
       ${isSent(sent) && !sent.pending ? `<p class="hint">Gesendet am ${fmtDay(sent.sent_at)} ${esc(toText(sent))}${sent.sent_by ? `, von ${esc(sent.sent_by)}` : ""}.</p>` : `<p><span class="status ${cls}">${label}</span></p>`}`;
   } else if (d) {
-    box.innerHTML = `${head()}<p class="hint">${d.body ? `Liegt als Entwurf bereit, ${esc(d.email ? `an ${d.email}` : `für das Kontaktformular${d.portal ? ` von ${d.portal}` : ""}`)}` : "Der Entwurf wird vorbereitet"}. Es ist noch nichts gesendet.</p>
+    box.innerHTML = `${head()}<p class="hint">${d.body ? `Liegt als Entwurf bereit, ${esc(d.email ? `an ${d.email}` : d.portal ? `für das Kontaktformular von ${d.portal}` : "nur die E-Mail-Adresse fehlt noch")}` : "Der Entwurf wird vorbereitet"}. Es ist noch nichts gesendet.</p>
       <div class="actions"><button class="btn" data-show>Entwurf ansehen</button></div>`;
   } else {
     const out = it.user_status === "verworfen", due = it.user_status === "neu" && (it.gemerkt || it.check_pass);

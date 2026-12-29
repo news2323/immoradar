@@ -32,6 +32,11 @@ export function fmtWhen(iso) {
   const word = { "-1": "gestern", 0: "heute", 1: "morgen" }[Math.round((day(d) - day(new Date())) / 86400e3)];
   return `${word || d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" })}, ${d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}`;
 }
+/** Für etwas, das noch kommt: „heute ab 12:49 Uhr“, „am 31.12. um 04:07 Uhr“ */
+export function fmtNext(iso, word) {
+  const [day, time] = fmtWhen(iso).split(", ");
+  return `${/^\d/.test(day) ? `am ${day}` : day} ${word} ${time} Uhr`;
+}
 export const fmtSize = (n) => (n == null ? "" : n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1).replace(".", ",")} MB`);
 
 // ------------------------------------------------------------------ Symbole (Strichstärke wie SF Symbols)
@@ -71,11 +76,11 @@ export function coverOf(it, nearFrom = 0.8) {
 
 export const shownOffers = new Map();       // Kennung → Angebot, für Klicks auf eine Zeile
 export const names = { sources: {} };       // Portale, füllt app.js
-const signed = (v) => `${v < 0 ? "−" : "+"} ${fmtEur(Math.abs(v))}`;
-const capital = (t) => t[0].toUpperCase() + t.slice(1);
+export const signed = (v) => `${v < 0 ? "−" : "+"} ${fmtEur(Math.abs(v))}`;
+export const capital = (t) => t[0].toUpperCase() + t.slice(1);
 
 /** Woher die Miete in der Rechnung kommt. */
-const rentKind = (qc) => (qc.rent_basis_kind === "ist" ? (qc.rent_own ? "selbst eingetragen" : qc.rent_high ? "sehr hoch" : "laut Inserat") : qc.rent_basis_kind ? (qc.rent_estimated_from_neighbour ? "geschätzt" : "Mietspiegel") : "unbekannt");
+export const rentKind = (qc) => (qc.rent_basis_kind === "ist" ? (qc.rent_own ? "selbst eingetragen" : qc.rent_high ? "sehr hoch" : "laut Inserat") : qc.rent_basis_kind ? (qc.rent_estimated_from_neighbour ? "geschätzt" : "Mietspiegel") : "unbekannt");
 
 /** Überschriften der Spalten. Mit sort lässt sich nach Preis und Rechnung sortieren. */
 export function offersHead(sort) {
@@ -134,6 +139,13 @@ export function toast(msg, ms = 2600, action = null) {
 /** Weckt den Helfer in Chrome (nur am Mac), damit er nicht erst beim nächsten Nachsehen anfängt. */
 export function wakeHelper(id) {
   try { chrome.runtime.sendMessage(id, { art: "los" }, () => void chrome.runtime.lastError); } catch (_) { /* nicht da */ }
+}
+
+/** Text kopieren, auch wenn er noch zusammengestellt wird: Safari erlaubt es nur direkt beim Klick. Rückgabe: hat es geklappt? */
+export async function copyText(text) {
+  const later = Promise.resolve(text);
+  try { await navigator.clipboard.write([new ClipboardItem({ "text/plain": later.then((t) => new Blob([t], { type: "text/plain" })) })]); return true; } catch (_) { /* älterer Browser */ }
+  try { await navigator.clipboard.writeText(await later); return true; } catch (_) { return false; }
 }
 
 export const randomId = () => [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");

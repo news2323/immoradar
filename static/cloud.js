@@ -3,7 +3,7 @@
 //   online   verschlüsselte Dateien aus dem privaten Daten-Repo auf GitHub. Entschlüsselt wird erst hier im Browser.
 // Änderungen im Online-Dashboard werden als verschlüsselte Dateien unter aktionen/ abgelegt; der Mac führt sie aus
 // (jede Minute, solange er an ist). Bis dahin zeigt das Dashboard sie schon als „ausstehend“ an.
-import { esc, randomId } from "./util.js?v=0118aa3793";
+import { esc, randomId } from "./util.js?v=46eed86a01";
 
 export const CLOUD = document.documentElement.hasAttribute("data-online");
 export const MAX_FILE = 60 * 1024 * 1024;
@@ -397,9 +397,12 @@ function stats() {
 /** Dasselbe wie brief() in auswertung.py. */
 const briefOf = (x) => (x?.stand ? { stand: x.stand, am: x.am, neu: x.neu.length, kritisch: x.ergebnis ? x.ergebnis.punkte.filter((p) => p.gewicht === "kritisch").length : null } : null);
 
+/** Über wessen Abo Claude antwortet (fuer) und ob es gerade geht. */
+const chatState = () => cache["chats.bin"]?.value || { bereit: false, fuer: null, pause: null, chats: [] };
+
 /** Gespräche mit Claude: Fragen gehen als Änderung an den Mac, der legt die Antwort unter chats/ ab. */
 async function chatApi([, id, how], method, body, since) {
-  if (!id) { await loadChats(); return cache["chats.bin"]?.value || { bereit: false, chats: [] }; }
+  if (!id) { await loadChats(); return chatState(); }
   if (method === "POST") return act({ ...body, art: "chat", wie: how, chat: id }, body.id);
   const path = `chats/${id}.bin`;
   await load(path);
@@ -416,7 +419,7 @@ async function cloudApi(path, opts = {}) {
   const method = (opts.method || "GET").toUpperCase(), body = opts.body ? JSON.parse(opts.body) : {};
   const last = parts[parts.length - 1];
   if (parts[0] === "listings") {
-    if (parts.length === 1) return listListings(p);
+    if (parts.length === 1) return method === "POST" ? act({ ...body, art: "neu" }) : listListings(p);
     const it = view.nachUid.get(parts[1]);
     if (!it) throw new Error("Das Inserat ist nicht mehr in der Liste");
     if (last === "werte") return act({ art: "werte", uid: it.uid, werte: body.werte });
@@ -443,8 +446,8 @@ async function cloudApi(path, opts = {}) {
   if (parts[0] === "chats") return chatApi(parts, method, body, p.get("seit"));
   if (parts[0] === "auswertung") {
     if (method === "POST") return act({ art: "auswerten", uid: parts[1], neu: !!body.neu });
-    const x = view.auswertungen?.[parts[1]] || { uid: parts[1], stand: null, ergebnis: null, neu: [], dateien: {}, lesbar: 0, zu_lesen: 0, seiten: 0, kosten: 0 };
-    return { ...x, bereit: !!cache["chats.bin"]?.value?.bereit };
+    const x = view.auswertungen?.[parts[1]] || { uid: parts[1], stand: null, ergebnis: null, neu: [], dateien: {}, lesbar: 0, zu_lesen: 0, seiten: 0 }, { bereit, fuer } = chatState();
+    return { ...x, bereit: bereit && fuer === session.name, fuer };
   }
   if (parts[0] === "documents") {
     if (parts.length === 1) return { items: view.unterlagen.map((it) => ({ ...it, auswertung: briefOf(view.auswertungen?.[it.uid]) })), arten: view.arten };

@@ -1,0 +1,139 @@
+// Was Claude im eigenen Konto vorschlägt, kommt als Link zurück (#tu/…, siehe uebergabe.js). Zeigen geht sofort, ändern erst nach einem Ja.
+// Dazu „Angebot hinzufügen“, das sich auf demselben Weg ausfüllen lässt. Einen Link zum Senden gibt es nicht.
+import { $, esc, fmtEur, placeOf, toast } from "./util.js?v=46eed86a01";
+import { api, macState } from "./cloud.js?v=46eed86a01";
+
+let app = {};                       // Funktionen aus app.js
+const yesNo = (x) => ({ ja: true, nein: false }[String(x || "").trim().toLowerCase()] ?? null);
+const later = (text) => `${text} ${macState().on ? "Das dauert ein paar Minuten." : "Das passiert, sobald der Mac wieder an ist."}`;
+
+/** „215.000“, „215000“ und „4,5“ verstehen. null: keine Zahl. */
+function numberOf(text) {
+  const t = String(text ?? "").replace(/[\s€%]/g, ""), x = Number(/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(t) ? t.replace(/\./g, "").replace(",", ".") : t.replace(",", "."));
+  return t && Number.isFinite(x) && x >= 0 ? x : null;
+}
+
+/** Ein kleines Fenster. run bekommt das Formular; geht etwas schief, steht es im Fenster. */
+function dialog({ title, body, yes, run, wide = false }) {
+  $("dialog")?.remove();
+  const el = Object.assign(document.createElement("dialog"), { className: wide ? "dialog wide" : "dialog" });
+  el.innerHTML = `<form novalidate autocomplete="off"><h2>${esc(title)}</h2>${body}<p class="dialog-err" role="alert" hidden></p>
+    <div class="actions"><button type="button" class="btn" data-no>Abbrechen</button><button class="btn btn-primary">${esc(yes)}</button></div></form>`;
+  document.body.append(el);
+  const err = $(".dialog-err", el), button = $(".btn-primary", el);
+  el.addEventListener("close", () => el.remove());
+  el.addEventListener("click", (e) => { if (e.target === el || e.target.closest("[data-no]")) el.close(); });
+  $("form", el).addEventListener("submit", async (e) => {
+    e.preventDefault();
+    button.disabled = true;
+    err.hidden = true;
+    try { await run(e.target); el.close(); } catch (x) { err.textContent = x.message; err.hidden = false; button.disabled = false; }
+  });
+  el.showModal();
+}
+
+// ------------------------------------------------------------------ Angebot hinzufügen
+const FIELDS = [["url", "Link zum Inserat", "full", "link"], ["title", "Titel", "full", "titel"], ["price", "Kaufpreis in €", "third", "preis"], ["living_area", "Wohnfläche in m²", "third", "flaeche"], ["rooms", "Zimmer", "third", "zimmer"],
+  ["zip", "PLZ", "third", "plz"], ["city", "Ort", "most", "ort"], ["rent_monthly", "Kaltmiete in €", "third", "kaltmiete"], ["hausgeld", "Hausgeld in €", "third", "hausgeld"], ["year_built", "Baujahr", "third", "baujahr"]];
+const TEXTS = ["url", "title", "zip", "city"];
+
+/** first: Werte aus einem Link, sonst ist alles leer. */
+export function addOffer(first = new URLSearchParams()) {
+  const let_ = yesNo(first.get("vermietet"));
+  const field = ([key, label, cls, name]) => `<label class="${cls}"><span>${label}</span><input name="${key}" value="${esc(first.get(name) || "")}" ${TEXTS.includes(key) ? "" : 'inputmode="decimal"'} maxlength="${key === "url" ? 500 : key === "zip" ? 5 : 200}"></label>`;
+  dialog({
+    title: "Angebot hinzufügen", wide: true, yes: "Hinzufügen",
+    body: `<p>Bei einem Link von Kleinanzeigen liest der Mac den Rest selbst. Sonst braucht es Kaufpreis, Wohnfläche und Ort.</p>
+      <div class="fields">${FIELDS.map(field).join("")}
+        <label class="third"><span>Vermietet</span><select name="rented"><option value="">weiß nicht</option><option value="ja" ${let_ === true ? "selected" : ""}>ja</option><option value="nein" ${let_ === false ? "selected" : ""}>nein</option></select></label></div>
+      <label class="switch-row"><input type="checkbox" name="gemerkt" ${yesNo(first.get("merken")) === false ? "" : "checked"}><span>Gleich auf die Merkliste</span></label>`,
+    run: async (form) => {
+      const angaben = {};
+      for (const [key, label] of FIELDS) {
+        const text = form[key].value.trim(), x = TEXTS.includes(key) ? text : numberOf(text);
+        if (text && x == null) { form[key].focus(); throw new Error(`${label}: Bitte eine Zahl eintragen`); }
+        if (text) angaben[key] = x;
+      }
+      if (form.rented.value) angaben.rented = form.rented.value === "ja";
+      const readable = /^https:\/\/(www\.|m\.)?kleinanzeigen\.de\/s-anzeige\//.test(angaben.url || "");
+      if (!readable && !(angaben.price && angaben.living_area && (angaben.city || angaben.zip))) throw new Error("Es fehlt noch etwas: Kaufpreis, Wohnfläche und Ort oder PLZ müssen dabei sein");
+      const r = await api("/api/listings", { method: "POST", body: JSON.stringify({ angaben, gemerkt: form.gemerkt.checked }) });
+      if (r.ausstehend) toast(later("Wird eingetragen."), 5000); else { toast(r.gab_es_schon ? "Das Angebot gibt es schon" : "Eingetragen und durchgerechnet"); app.added(r.uid); }
+    },
+  });
+}
+
+// ------------------------------------------------------------------ Änderungen an einem Angebot
+const exact = (x) => `${x.toLocaleString("de-DE", Number.isInteger(x) ? {} : { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+const OWN = { kaltmiete: ["rent_monthly", "Kaltmiete", exact], hausgeld: ["hausgeld", "Hausgeld", exact], baujahr: ["year_built", "Baujahr", String] };
+const STATES = { neu: "Neu", kontaktiert: "Kontaktiert", besichtigt: "Besichtigt", verworfen: "Verworfen" };
+
+/** Je Link: was gefragt wird und was nach dem Ja geschieht. */
+const CHANGES = {
+  merken(p, it) {
+    const on = yesNo(p.get("an")) !== false;
+    if (on === !!it.gemerkt) throw new Error(on ? "Steht schon auf der Merkliste" : "Steht nicht auf der Merkliste");
+    return { title: on ? "Auf die Merkliste setzen?" : "Von der Merkliste nehmen?", run: () => app.mark(it, { gemerkt: on }) };
+  },
+  stand(p, it) {
+    const to = p.get("stand");
+    if (!Object.hasOwn(STATES, to || "")) throw new Error("Diesen Stand gibt es nicht");
+    if (to === it.user_status) throw new Error(`Der Stand ist schon „${STATES[to]}“`);
+    return { title: `Stand auf „${STATES[to]}“ ändern?`, more: to === "verworfen" ? `<p>Das Angebot verschwindet dann aus der Liste${it.gemerkt ? " und von der Merkliste" : ""}.</p>` : "", run: () => app.mark(it, { user_status: to }) };
+  },
+  notiz(p, it) {
+    const text = (p.get("text") || "").trim().slice(0, 5000);
+    if (!text) throw new Error("In dem Link steht keine Notiz");
+    return { title: "Notiz hinzufügen?", more: `<p class="quote">${esc(text)}</p>`, run: () => app.note(it, [it.notes?.trimEnd(), text].filter(Boolean).join("\n")) };
+  },
+  werte(p, it) {
+    const own = {}, rows = [];
+    for (const [name, [key, label, show]] of Object.entries(OWN)) {
+      if (!p.get(name)) continue;
+      own[key] = numberOf(p.get(name));
+      if (own[key] == null) throw new Error(`${label}: „${p.get(name)}“ ist keine Zahl`);
+      rows.push([label, show(own[key]), it[key] == null ? "" : show(it[key])]);
+    }
+    const rented = yesNo(p.get("vermietet"));
+    if (rented != null) { own.rented = rented; rows.push(["Vermietet", rented ? "ja" : "nein", it.rented == null ? "" : it.rented ? "ja" : "nein"]); }
+    if (!rows.length) throw new Error("In dem Link stehen keine Werte");
+    return { title: "Diese Werte eintragen?", more: `${rows.map(([label, now, before]) => `<div class="line"><span>${label}</span><b>${esc(now)}${before && before !== now ? `<small>bisher ${esc(before)}</small>` : ""}</b></div>`).join("")}<p>Sie gelten dann statt der Angabe im Inserat, und die Rechnung ändert sich.</p>`, run: () => app.saveOwn(it, own) };
+  },
+};
+
+// ------------------------------------------------------------------ Links
+const PAGES = { unterlagen: "showObject", anfragen: "showInquiry" };
+const some = (values) => Object.fromEntries(Object.entries(values).filter(([, x]) => x != null && x !== ""));
+
+const SHOWS = {
+  async zeigen(p) {
+    const it = await offer(p);
+    app[PAGES[p.get("seite")] || "openDrawer"](it.uid);
+  },
+  suchen(p) {
+    const rented = yesNo(p.get("vermietet"));
+    app.showFiltered(some({ q: p.get("text"), price_max: numberOf(p.get("preis_bis")), area_min: numberOf(p.get("flaeche_ab")), rented: rented == null ? null : String(rented) }));
+  },
+  rechner(p) {
+    const years = numberOf(p.get("jahre"));
+    app.fillCalculator(some({ price: numberOf(p.get("preis")), equity: numberOf(p.get("eigenkapital")), years: [5, 10, 15, 20, 25, 30].includes(years) ? years : null, rate: numberOf(p.get("zins")), repay: numberOf(p.get("tilgung")) }));
+  },
+  neu: addOffer,
+};
+
+const offer = (p) => api(`/api/listings/${encodeURIComponent(p.get("angebot") || "?")}/detail`);
+
+/** „#tu/merken?angebot=…“ */
+export async function openLink(hash) {
+  const [, what, query] = /^#tu\/(\w+)\??(.*)$/.exec(hash) || [], p = new URLSearchParams(query);
+  try {
+    if (Object.hasOwn(SHOWS, what || "")) { await SHOWS[what](p); return; }
+    if (!Object.hasOwn(CHANGES, what || "")) throw new Error("Diesen Link kennt ImmoRadar nicht");
+    const it = await offer(p), { title, more = "", run } = CHANGES[what](p, it);
+    dialog({ title, yes: "Ja", body: `<p><b>${esc(placeOf(it))}, ${fmtEur(it.price)}</b><br>${esc(it.title)}</p>${more}<p class="hint">Der Vorschlag kommt aus einem Link, zum Beispiel aus deinem Gespräch mit Claude.</p>`, run });
+  } catch (e) { toast(e.message, 5000); }
+}
+
+export function initLinks(functions) {
+  app = functions;
+}
