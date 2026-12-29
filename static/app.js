@@ -1,13 +1,13 @@
 // ImmoRadar Dashboard – ohne Build-Schritt, reines ES-Modul.
 // Derselbe Code läuft am Mac und online; woher die Daten kommen, regelt cloud.js.
-import { $, $$, esc, fmtEur, fmtNum, pct, count, ago, fmtDate, fmtWhen, icon, lineHtml, setHtml, toast, placeOf, realPhoto, keyword, coverOf, isNew, offState, lastSeen, offerHtml, offersHead, shownOffers, names } from "./util.js?v=46eed86a01";
-import { CLOUD, api, refresh, macState, person, logout, NeedLogin, showLogin } from "./cloud.js?v=46eed86a01";
-import { initPost, loadInquiries, loadDocuments, drawerDocs, inquiryPanel, showInquiry, closeViewer, isWriting } from "./post.js?v=46eed86a01";
-import { initCalculator, showCalculator, financePanel, fillCalculator } from "./rechner.js?v=46eed86a01";
-import { initDossier, showObject, leaveObject, openObject } from "./auswertung.js?v=46eed86a01";
-import { initChat, openChat, chatPlace, chatChanged } from "./chat.js?v=46eed86a01";
-import { initLinks, openLink, addOffer } from "./tun.js?v=46eed86a01";
-import { initStart, loadStart, renderNumbers, countsOf, topLabel, troubleOf } from "./start.js?v=46eed86a01";
+import { $, $$, esc, fmtEur, fmtNum, pct, count, ago, fmtDate, fmtWhen, icon, lineHtml, setHtml, toast, placeOf, realPhoto, keyword, coverOf, isNew, offState, lastSeen, offerHtml, offersHead, shownOffers, names } from "./util.js?v=849beb2382";
+import { CLOUD, api, refresh, macState, person, logout, NeedLogin, showLogin } from "./cloud.js?v=849beb2382";
+import { initPost, loadInquiries, loadDocuments, drawerDocs, inquiryPanel, showInquiry, closeViewer, isWriting } from "./post.js?v=849beb2382";
+import { initCalculator, showCalculator, financePanel, fillCalculator } from "./rechner.js?v=849beb2382";
+import { initDossier, showObject, leaveObject, openObject } from "./auswertung.js?v=849beb2382";
+import { initChat, openChat, chatPlace, chatChanged } from "./chat.js?v=849beb2382";
+import { initLinks, openLink, addOffer } from "./tun.js?v=849beb2382";
+import { initStart, loadStart, renderNumbers, countsOf, topLabel, troubleOf } from "./start.js?v=849beb2382";
 
 let online = null, send = null, claude = null;          // Einstellungen „Online-Zugang“, „Anfragen“ und „Claude“, gibt es nur am Mac
 let first = null;                       // die ersten Zahlen; bis sie da sind, stehen Platzhalter auf der Seite
@@ -373,6 +373,26 @@ function verdictOf(qc) {
   return `Die Rechnung geht nicht auf. Im Monat fehlen <b>${gap}</b>.${qc.break_even_price ? ` Sie geht auf bis zu einem Angebotspreis von <b>${fmtEur(qc.break_even_price)}</b>.` : ""}`;
 }
 
+/** Woraus sich die Miete laut Mietspiegel zusammensetzt, Zeile für Zeile. Gerechnet wird in rents.py. */
+function rentHtml(it, qc) {
+  if (!qc.rent_market) return '<p class="hint">Für diesen Ort liegt keine Vergleichsmiete vor.</p>';
+  const euro = (v) => Math.abs(v).toFixed(2).replace(".", ","), ads = qc.rent_ads, from = state.config?.rents_ads;
+  const parts = (qc.rent_parts || []).map(([text, v], i) => lineHtml(esc(text), i ? `${v < 0 ? "−" : "+"}\u00a0${euro(v)}` : `${euro(v)}\u00a0€/m²`)).join("");
+  const link = (url, text) => (url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(text)}</a>` : esc(text));
+  const notes = [
+    `Quelle: ${link(qc.rent_source_url, qc.rent_source || "Mietspiegel")}. ${qc.rent_year_assumed ? `Das Baujahr ${qc.rent_year} ist angenommen, es steht nicht im Inserat.` : ""}`,
+    qc.rent_if_fresh ? `Im Inserat steht nicht genau, was wann saniert wurde. Sind Bad und Böden neu, wären es bis zu ${fmtEur(qc.rent_if_fresh)} mehr im Monat.` : "",
+    ads ? `In Anzeigen wird mehr verlangt: im Schnitt ${euro(ads[0])} €/m² in ${esc(ads[1])} (${link(from?.url, from?.titel || "Wohnungsmarktbarometer")}). Damit rechnet ImmoRadar nicht.` : "",
+  ].filter(Boolean);
+  return `<details class="fold" data-fold="miete" ${remembered.get("immo_miete") === "0" ? "" : "open"}><summary>So entsteht die ${qc.rent_basis_kind === "ist" ? "Vergleichsmiete" : "Miete"}${icon("chevron")}</summary>
+      ${parts}
+      ${lineHtml("Laut Mietspiegel je m²", `${euro(qc.rent_market_sqm)} €/m²`, true)}
+      ${lineHtml(`Für ${fmtNum(it.living_area)} m²`, `${fmtEur(qc.rent_market)} / Mon.`, true)}
+      ${qc.rent_range ? lineHtml("Übliche Spanne", `${fmtEur(qc.rent_range[0])} bis ${fmtEur(qc.rent_range[1])}`) : ""}
+      <p class="hint">${notes.join("<br>")}</p>
+    </details>`;
+}
+
 function checkPanel(it) {
   const qc = it.quickcheck;
   if (!qc) return `<section class="panel check"><h3>Rechnung<button class="link" data-ask>Mit Claude prüfen</button></h3><p class="desc">Ohne Preis und Wohnfläche nicht berechenbar.</p></section>`;
@@ -384,7 +404,6 @@ function checkPanel(it) {
   const over = qc.rent_actual && qc.rent_market ? Math.round((qc.rent_actual / qc.rent_market - 1) * 100) : null;
   const bar = (label, v, cls) => `<div class="compare ${cls}"><span>${label}</span><b>${month(v)}</b><i><i style="width:${Math.max(1, Math.round((v / max) * 100))}%"></i></i></div>`;
   const notes = [
-    qc.rent_market ? `Vergleichsmiete ${fmtNum(qc.rent_market_sqm)} €/m² = ${fmtEur(qc.rent_market)} im Monat (${qc.rent_source_url ? `<a href="${esc(qc.rent_source_url)}" target="_blank" rel="noopener">${esc(qc.rent_source)}</a>` : esc(qc.rent_source || "")}, Baujahr ${qc.rent_year}${qc.rent_year_assumed ? " angenommen, steht nicht im Inserat" : it.own_values?.year_built ? ", selbst eingetragen" : ""}).` : "Für diesen Ort liegt keine Vergleichsmiete vor.",
     over == null ? "" : `Die Miete liegt ${Math.abs(over)} % ${over > 0 ? "über" : "unter"} dem Mietspiegel.`,
     qc.rented && qc.rent_basis_kind !== "ist" ? "Laut Inserat vermietet, die Miete steht aber nicht drin. Beim Anbieter erfragen." : "",
     qc.hausgeld ? `Hausgeld ${it.own_values?.hausgeld == null ? "laut Inserat" : "selbst eingetragen"}: ${month(qc.hausgeld)}` : "",
@@ -405,9 +424,10 @@ function checkPanel(it) {
       ${lineHtml(kind, qc.rent_basis ? month(qc.rent_basis) : "unbekannt")}
       ${qc.rent_basis ? lineHtml(`Mietausfallwagnis (${share(p.mietausfall || 0)})`, `− ${month(qc.vacancy_month)}`) + lineHtml("Miete nach Ausfallwagnis", month(qc.rent_net), true) : ""}
       ${qc.break_even_price ? lineHtml("Geht auf bis Angebotspreis", fmtEur(qc.break_even_price)) : ""}
-      <p class="hint">${notes.join("<br>")}</p>
+      ${notes.length ? `<p class="hint">${notes.join("<br>")}</p>` : ""}
       <p class="hint">Vor dem Kauf trotzdem prüfen: Zustand, Lage, Hausgeld, Rücklagen der WEG, Protokolle der Eigentümerversammlungen, Kaufnebenkosten und eure Finanzierung.</p>
     </details>
+    ${rentHtml(it, qc)}
     ${ownHtml(it)}
   </section>`;
 }
@@ -538,7 +558,7 @@ function bindDrawer(it) {
   drawerDocs(uid).catch(problem);
   $("#drawer [data-ask]").onclick = () => openChat({ about: true });
   $$("#drawer [data-turn]").forEach((b) => (b.onclick = () => { const g = $("#gallery"); g.scrollBy({ left: b.dataset.turn * g.clientWidth, behavior: "smooth" }); }));
-  $("#drawer .fold[data-fold]")?.addEventListener("toggle", (e) => remembered.set("immo_rechnung", e.target.open ? "1" : "0"));
+  $$("#drawer .fold[data-fold]").forEach((f) => f.addEventListener("toggle", () => remembered.set(`immo_${f.dataset.fold}`, f.open ? "1" : "0")));
   $("#mine").onclick = async (e) => {
     const b = e.target.closest("button"), was = it.status;
     if (!b || b.dataset.status === it.user_status) return;

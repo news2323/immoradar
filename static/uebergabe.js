@@ -1,8 +1,8 @@
 // Eine Frage ins eigene Claude-Konto mitnehmen: Hier entsteht der Text, mit dem Claude antworten kann, ohne ImmoRadar zu sehen.
 // Was es daraufhin ändern soll, kommt als Link zurück (tun.js).
-import { count, fmtDay, fmtEur, fmtNum, offState, placeOf, rentKind, signed, coverOf } from "./util.js?v=46eed86a01";
-import { api } from "./cloud.js?v=46eed86a01";
-import { INQ, isSent, kindLabel, useKinds } from "./post.js?v=46eed86a01";
+import { count, fmtDay, fmtEur, fmtNum, offState, placeOf, rentKind, signed, coverOf } from "./util.js?v=849beb2382";
+import { api } from "./cloud.js?v=849beb2382";
+import { INQ, isSent, kindLabel, useKinds } from "./post.js?v=849beb2382";
 
 const OFFERS = 40;                  // so viele Angebote stehen höchstens in der Liste
 
@@ -33,6 +33,9 @@ function calcText(it) {
     ["Ergebnis", qc.ratio != null && `Miete deckt ${coverOf(it).percent} % der Kosten, ${signed(qc.gap_month)} im Monat. Die Rechnung geht ${qc.passes ? "" : "nicht "}auf`],
     ["Geht auf bis zu einem Angebotspreis von", qc.break_even_price && fmtEur(qc.break_even_price)],
     ["Miete laut Mietspiegel", qc.rent_market && `${month(qc.rent_market)} (${fmtNum(qc.rent_market_sqm)} €/m², ${qc.rent_source || ""}, Baujahr ${qc.rent_year}${qc.rent_year_assumed ? " nur angenommen" : ""})`],
+    ["Zusammensetzung in €/m²", qc.rent_parts && qc.rent_parts.map(([text, v]) => `${text} ${fmtNum(v)}`).join("; ")],
+    ["Übliche Spanne laut Mietspiegel", qc.rent_range && `${fmtEur(qc.rent_range[0])} bis ${fmtEur(qc.rent_range[1])}`],
+    ["Zum Vergleich, in Anzeigen verlangt", qc.rent_ads && `${fmtNum(qc.rent_ads[0])} €/m² im Schnitt in ${qc.rent_ads[1]}`],
     ["Vorsicht", [it.pending_values && "die selbst eingetragenen Werte von oben sind hier noch nicht eingerechnet", qc.rent_note, ...(qc.warnings || [])].filter(Boolean).join("; ")],
   ]);
 }
@@ -96,7 +99,7 @@ const rules = (w) => `1. Angebotspreis minus ${share(w.verhandlung)} Verhandlung
 2. Davon ${share(w.zins)} Zins und ${share(w.tilgung)} Tilgung im Jahr, geteilt durch 12: die Bankrate.
 3. Dazu ${w.ruecklage_eur_qm_monat.toLocaleString("de-DE", { minimumFractionDigits: 2 })} € Rücklage je m² und Monat. Das sind zusammen die Kosten im Monat.
 4. Kaltmiete minus ${share(w.mietausfall)} Mietausfallwagnis. Deckt sie die Kosten, geht die Rechnung auf.
-Als Kaltmiete zählt, was laut Inserat wirklich gezahlt wird oder selbst eingetragen ist, sonst der amtliche Mietspiegel. Kaufnebenkosten, nicht umlagefähiges Hausgeld und Steuern stecken nicht darin.`;
+Als Kaltmiete zählt, was laut Inserat wirklich gezahlt wird oder selbst eingetragen ist, sonst der amtliche Mietspiegel: Grundpreis nach Fläche und Baujahr, dazu Lage (nur in München) und Ausstattung. Kaufnebenkosten, nicht umlagefähiges Hausgeld und Steuern stecken nicht darin.`;
 
 const LINKS = `Möchte ich etwas eintragen, ändern oder ansehen, gib mir dafür einen Link zum Anklicken. ImmoRadar zeigt mir dann, was sich ändert, und fragt noch einmal nach. Es gibt nur diese:
 - Merkliste: BASIS#tu/merken?angebot=KENNUNG (herunternehmen mit &an=nein)
