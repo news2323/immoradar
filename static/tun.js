@@ -1,8 +1,8 @@
 // Was Claude im eigenen Konto vorschlägt, kommt als Link zurück (#tu/…, siehe uebergabe.js). Zeigen geht sofort, ändern erst nach einem Ja.
 // Dazu „Angebot hinzufügen“, das sich auf demselben Weg ausfüllen lässt. Einen Link zum Senden gibt es nicht.
-import { $, esc, fmtEur, placeOf, toast, numberOf } from "./util.js?v=98885a948b";
-import { api, macState } from "./cloud.js?v=98885a948b";
-import { letterFor } from "./post.js?v=98885a948b";
+import { $, esc, fmtEur, placeOf, toast, numberOf } from "./util.js?v=c463cf6e69";
+import { api, macState } from "./cloud.js?v=c463cf6e69";
+import { letterFor } from "./post.js?v=c463cf6e69";
 
 let app = {};                       // Funktionen aus app.js
 const yesNo = (x) => ({ ja: true, nein: false }[String(x || "").trim().toLowerCase()] ?? null);

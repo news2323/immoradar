@@ -1,6 +1,6 @@
 // E-Mails und Unterlagen: Seiten „Anfragen“ (Entwürfe und Gesendetes) und „Unterlagen“, Dateiansicht, beides auch im Angebot.
-import { $, $$, esc, fmtEur, fmtNum, fmtDay, fmtSize, fmtWhen, ago, count, icon, chevron, isNew, setHtml, toast, randomId, wakeHelper, offState, placeOf } from "./util.js?v=98885a948b";
-import { CLOUD, api, macState, uploadFile, fileUrl } from "./cloud.js?v=98885a948b";
+import { $, $$, esc, fmtEur, fmtNum, fmtDay, fmtSize, fmtWhen, ago, count, icon, chevron, isNew, setHtml, toast, randomId, wakeHelper, offState, placeOf } from "./util.js?v=c463cf6e69";
+import { CLOUD, api, macState, uploadFile, fileUrl } from "./cloud.js?v=c463cf6e69";
 
 let app = {};           // Funktionen aus app.js: openDrawer, closeDrawer, refreshStats, setView, setSub
 const later = () => (CLOUD ? (macState().on ? "Wird in den nächsten Minuten übernommen" : "Wird übernommen, sobald der Mac wieder an ist") : "Gespeichert");

@@ -1,8 +1,8 @@
 // Einstellungen „Bewertung“ und „Suche“: womit gerechnet und wonach gesucht wird. Beides gilt für alle, die ImmoRadar benutzen.
 // Neue Werte der Rechnung gelten am Mac sofort. Online rechnet der Mac, deshalb gibt es dort „Übernehmen“.
-import { $, $$, esc, fmtEur, fmtNum, count, fmtWhen, fmtNext, icon, lineHtml, setHtml, toast, numberOf, names } from "./util.js?v=98885a948b";
-import { CLOUD, api, macState } from "./cloud.js?v=98885a948b";
-import { showErrors } from "./post.js?v=98885a948b";
+import { $, $$, esc, fmtEur, fmtNum, count, fmtWhen, fmtNext, icon, lineHtml, setHtml, toast, numberOf, names } from "./util.js?v=c463cf6e69";
+import { CLOUD, api, macState } from "./cloud.js?v=c463cf6e69";
+import { showErrors } from "./post.js?v=c463cf6e69";
 
 let app = {};                           // Funktionen aus app.js
 let calc = null, search = null;         // was gilt, zuletzt geladen
@@ -152,7 +152,7 @@ export async function loadCalc() {
 
 // ------------------------------------------------------------------ Suche
 const NUMBERS = [["preis_ab", "Kaufpreis von (€)"], ["preis_bis", "Kaufpreis bis (€)"], ["flaeche_ab", "Wohnfläche von (m²)"], ["flaeche_bis", "Wohnfläche bis (m²)"], ["preis_bis_mfh", "Mehrfamilienhäuser bis (€)"]];
-const isShown = (key) => key !== "preis_bis_mfh" || (draft.arten.includes("mehrfamilienhaus") && draft.arten.length > 1);       // eigene Grenze nur neben anderen Arten
+const isShown = (key) => key !== "preis_bis_mfh" || draft.arten.includes("mehrfamilienhaus");
 const shownNumber = (x) => (x == null ? "" : x.toLocaleString("de-DE"));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const searchChanges = () => Object.keys(draft).filter((k) => !same(draft[k], search.werte[k]));

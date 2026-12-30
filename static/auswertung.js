@@ -1,8 +1,8 @@
 // Unterlagen → ein Angebot: Auswertung durch Claude und alle Dateien auf einer eigenen Seite. Gelesen wird am Mac
 // (auswertung.py), hier steht das Ergebnis. Jede Fundstelle öffnet die Datei auf der richtigen Seite.
-import { $, esc, fmtEur, fmtNum, fmtWhen, copyText, count, icon, setHtml, toast, coverOf } from "./util.js?v=98885a948b";
-import { CLOUD, api, macState, person, refresh } from "./cloud.js?v=98885a948b";
-import { bindDocs, docsHtml, factsOf, openDoc, remember, showInquiry, prepareReply, canReply, knowInquiries } from "./post.js?v=98885a948b";
+import { $, esc, fmtEur, fmtNum, fmtWhen, copyText, count, icon, setHtml, toast, coverOf } from "./util.js?v=c463cf6e69";
+import { CLOUD, api, macState, person, refresh } from "./cloud.js?v=c463cf6e69";
+import { bindDocs, docsHtml, factsOf, openDoc, remember, showInquiry, prepareReply, canReply, knowInquiries } from "./post.js?v=c463cf6e69";
 
 let app = {};
 const page = { uid: null, it: null, data: null, timer: null };
