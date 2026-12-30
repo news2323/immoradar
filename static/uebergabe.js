@@ -1,8 +1,8 @@
 // Eine Frage ins eigene Claude-Konto mitnehmen: Hier entsteht der Text, mit dem Claude antworten kann, ohne ImmoRadar zu sehen.
 // Was es daraufhin ändern soll, kommt als Link zurück (tun.js).
-import { count, fmtDay, fmtEur, fmtNum, offState, placeOf, rentKind, signed, coverOf } from "./util.js?v=05837727a1";
-import { api } from "./cloud.js?v=05837727a1";
-import { INQ, isSent, kindLabel, useKinds } from "./post.js?v=05837727a1";
+import { count, fmtDay, fmtEur, fmtNum, offState, placeOf, rentKind, signed, coverOf, unitsText, auctionWhen } from "./util.js?v=98885a948b";
+import { api } from "./cloud.js?v=98885a948b";
+import { INQ, isSent, kindLabel, useKinds } from "./post.js?v=98885a948b";
 
 const OFFERS = 40;                  // so viele Angebote stehen höchstens in der Liste
 
@@ -24,14 +24,14 @@ const letText = (it) => (it.rented == null ? "" : it.rented ? "vermietet" : "fre
 // ------------------------------------------------------------------ Ein Angebot mit allem, was dazu bekannt ist
 function calcText(it) {
   const qc = it.quickcheck, p = qc?.params;
-  if (!qc) return "Ohne Preis und Wohnfläche nicht berechenbar.";
+  if (!qc) return `Ohne Preis und Wohnfläche nicht berechenbar.${it.need_sqm ? ` Beim Verkehrswert ginge die Rechnung ab etwa ${fmtNum(it.need_sqm)} m² auf.` : ""}`;
   return lines([
-    [`Preis nach ${share(p.verhandlung)} Verhandlung`, fmtEur(qc.price_negotiated)],
+    [qc.auction ? "Verkehrswert laut Gericht, ohne Verhandlung" : `Preis nach ${share(p.verhandlung)} Verhandlung`, fmtEur(qc.price_negotiated)],
     ["Zins", month(qc.zins_month)], ["Tilgung", month(qc.tilgung_month)], ["Rücklage", month(qc.reserve_month)], ["Kosten zusammen", month(qc.cost_month)],
     ["Kaltmiete", qc.rent_basis ? `${month(qc.rent_basis)} (${rentKind(qc)})` : "unbekannt"],
     ["Miete nach Ausfallwagnis", qc.rent_net != null && month(qc.rent_net)],
     ["Ergebnis", qc.ratio != null && `Miete deckt ${coverOf(it).percent} % der Kosten, ${signed(qc.gap_month)} im Monat. Die Rechnung geht ${qc.passes ? "" : "nicht "}auf`],
-    ["Geht auf bis zu einem Angebotspreis von", qc.break_even_price && fmtEur(qc.break_even_price)],
+    [qc.auction ? "Geht auf bis zu einem Gebot von" : "Geht auf bis zu einem Angebotspreis von", qc.break_even_price && fmtEur(qc.break_even_price)],
     ["Miete laut Mietspiegel", qc.rent_market && `${month(qc.rent_market)} (${fmtNum(qc.rent_market_sqm)} €/m², ${qc.rent_source || ""}, Baujahr ${qc.rent_year}${qc.rent_year_assumed ? " nur angenommen" : ""})`],
     ["Zusammensetzung in €/m²", qc.rent_parts && qc.rent_parts.map(([text, v]) => `${text} ${fmtNum(v)}`).join("; ")],
     ["Übliche Spanne laut Mietspiegel", qc.rent_range && `${fmtEur(qc.rent_range[0])} bis ${fmtEur(qc.rent_range[1])}`],
@@ -44,11 +44,13 @@ function offerText(it) {
   const own = it.own_values || {}, history = it.price_history || [];
   return lines([
     ["Kennung", it.uid], ["Titel", `„${it.title}“`], ["Ort", [it.zip, placeOf(it), it.district && !/^\d/.test(it.district) && it.district !== placeOf(it) && it.district].filter(Boolean).join(" ")], ["Lage", it.near_label],
+    ["Objektart", { wohnung: "Wohnung", haus: "Haus", mehrfamilienhaus: "Mehrfamilienhaus. Preis, Fläche und Miete gelten für das ganze Haus" }[it.property_type]], ["Wohnungen im Haus", unitsText(it)],
+    ["Zwangsversteigerung", it.auction_at && `am ${auctionWhen(it)}, Aktenzeichen ${it.auction_ref || "unbekannt"}. Der Preis ist der Verkehrswert laut Gericht. Die Wohnfläche steht nur im Gutachten im ZVG-Portal. Einen Anbieter, dem man schreiben kann, gibt es nicht`],
     ["Angebotspreis", `${fmtEur(it.price)}${it.price_note ? ` (${it.price_note})` : ""}`], ["Preisverlauf", history.length > 1 && history.map((h) => `${fmtDay(h.seen_at)} ${fmtEur(h.price)}`).join(", ")],
     ["Wohnfläche", it.living_area && `${fmtNum(it.living_area)} m²`], ["Zimmer", it.rooms && fmtNum(it.rooms)], ["Baujahr", it.year_built], ["Vermietet oder frei", letText(it)],
     ["Hausgeld", it.hausgeld && month(it.hausgeld)], ["Energieklasse", it.energy_class], ["Preis je m²", it.price_per_sqm && fmtEur(it.price_per_sqm)],
     ["Üblich in der Gegend je m²", it.market_price_sqm && fmtEur(it.market_price_sqm)], ["Anbieter", it.seller_type], ["Provision", it.commission_free == null ? "" : it.commission_free ? "keine" : "ja"],
-    ["Selbst eingetragen statt der Angabe im Inserat", Object.keys(own).map((k) => ({ rent_monthly: "Kaltmiete", hausgeld: "Hausgeld", year_built: "Baujahr", rented: "vermietet" }[k])).filter(Boolean).join(", ")],
+    ["Selbst eingetragen statt der Angabe im Inserat", Object.keys(own).map((k) => ({ rent_monthly: "Kaltmiete", hausgeld: "Hausgeld", year_built: "Baujahr", living_area: "Wohnfläche", units: "Wohnungen", rented: "vermietet" }[k])).filter(Boolean).join(", ")],
     ["Inserat", [offState(it.status) || "online", it.url].filter(Boolean).join(", ")], ["Aussortiert oder Warnung", it.out_reason], ["Auf der Merkliste", it.gemerkt ? "ja" : "nein"], ["Stand", it.user_status], ["Unsere Notizen", it.notes && scrub(it.notes)],
   ]);
 }
@@ -84,7 +86,7 @@ async function aboutOffer(uid, inq) {
 // ------------------------------------------------------------------ Viele Angebote, je eine Zeile
 function rowText(it) {
   const qc = it.quickcheck || {}, c = coverOf(it);
-  return [it.uid, placeOf(it), fmtEur(it.price), it.living_area ? `${fmtNum(it.living_area)} m²` : "?", it.rooms ? `${fmtNum(it.rooms)} Zi.` : "?", letText(it) || "?", qc.rent_basis ? `${fmtEur(qc.rent_basis)} ${rentKind(qc)}` : "Miete unbekannt",
+  return [it.uid, `${placeOf(it)}${it.property_type === "mehrfamilienhaus" ? " (Mehrfamilienhaus)" : it.property_type === "haus" ? " (Haus)" : ""}${it.auction_at ? ` (Versteigerung am ${fmtDay(it.auction_at)})` : ""}`, fmtEur(it.price), it.living_area ? `${fmtNum(it.living_area)} m²` : "?", it.rooms ? `${fmtNum(it.rooms)} Zi.` : "?", letText(it) || "?", qc.rent_basis ? `${fmtEur(qc.rent_basis)} ${rentKind(qc)}` : "Miete unbekannt",
     c.percent == null ? "?" : `${c.percent} %`, qc.gap_month == null ? "?" : signed(qc.gap_month), qc.break_even_price ? fmtEur(qc.break_even_price) : "?", [it.gemerkt && "Merkliste", it.user_status !== "neu" && it.user_status].filter(Boolean).join(", ")].join(" | ");
 }
 
@@ -108,19 +110,19 @@ const LINKS = `Möchte ich etwas eintragen, ändern oder ansehen, gib mir dafür
 - Merkliste: BASIS#tu/merken?angebot=KENNUNG (herunternehmen mit &an=nein)
 - Stand: BASIS#tu/stand?angebot=KENNUNG&stand=besichtigt (oder neu, kontaktiert, verworfen)
 - Notiz: BASIS#tu/notiz?angebot=KENNUNG&text=Rückruf+am+Montag
-- Eigene Werte: BASIS#tu/werte?angebot=KENNUNG&kaltmiete=850&hausgeld=240&baujahr=1972&vermietet=ja (nur, was ich dir gesagt habe oder was sicher in Unterlagen steht)
-- Neue Wohnung: BASIS#tu/neu?titel=Drei+Zimmer&preis=215000&flaeche=68&zimmer=3&ort=Augsburg&plz=86150&kaltmiete=720&hausgeld=230&baujahr=1975&vermietet=ja&link=ADRESSE-DES-INSERATS (weglassen, was du nicht weißt)
+- Eigene Werte: BASIS#tu/werte?angebot=KENNUNG&kaltmiete=850&hausgeld=240&baujahr=1972&vermietet=ja (nur, was ich dir gesagt habe oder was sicher in Unterlagen steht; bei Mehrfamilienhäusern auch &wohnungen=4, und kaltmiete ist dort die Summe; &flaeche=74 nur, wenn im Inserat keine Wohnfläche steht, etwa bei Versteigerungen)
+- Neues Angebot: BASIS#tu/neu?art=wohnung&titel=Drei+Zimmer&preis=215000&flaeche=68&zimmer=3&ort=Augsburg&plz=86150&kaltmiete=720&hausgeld=230&baujahr=1975&vermietet=ja&link=ADRESSE-DES-INSERATS (art auch haus oder mehrfamilienhaus, dann mit &wohnungen=4; weglassen, was du nicht weißt)
 - Text an den Anbieter als Entwurf ablegen: BASIS#tu/entwurf?angebot=KENNUNG&text=Guten+Tag,%0A%0Avielen+Dank … (der ganze Text mit Anrede, aber ohne Gruß und Namen am Ende. Ist die Anfrage schon raus, wird er unsere Antwort, sonst ersetzt er den Text der Anfrage)
 - Angebot öffnen: BASIS#tu/zeigen?angebot=KENNUNG
-- Liste filtern: BASIS#tu/suchen?text=Augsburg&preis_bis=250000&flaeche_ab=50&vermietet=ja
+- Liste filtern: BASIS#tu/suchen?text=Augsburg&preis_bis=250000&flaeche_ab=50&vermietet=ja&art=mehrfamilienhaus (nur Zwangsversteigerungen: &versteigerung=ja)
 - Rechner ausfüllen: BASIS#tu/rechner?preis=300000&eigenkapital=60000&jahre=10&zins=4,2&tilgung=2
 - Bewertung ändern, gilt für alle: BASIS#tu/bewertung?verhandlung=10&zins=4,2&tilgung=2&ruecklage=1&mietausfall=2&mietspiegel=5&baujahr=1985&knapp=80&mindestpreis=800 (nur, was sich ändern soll; mietspiegel ist der Zu- oder Abschlag in Prozent)
-- Suche ändern, gilt für alle: BASIS#tu/suche?preis_ab=50000&preis_bis=400000&flaeche_ab=40&flaeche_bis=0&umkreis=30&dazwischen=ja&arten=wohnung,haus,mehrfamilienhaus&ort_dazu=Ulm&ort_weg=Augsburg&ohne_dazu=Dachgeschoss&ohne_weg=Mietkauf (nur, was sich ändern soll; 0 heißt egal)
+- Suche ändern, gilt für alle: BASIS#tu/suche?preis_ab=50000&preis_bis=400000&preis_bis_mfh=900000&flaeche_ab=40&flaeche_bis=0&umkreis=30&dazwischen=ja&arten=wohnung,haus,mehrfamilienhaus&ort_dazu=Ulm&ort_weg=Augsburg&ohne_dazu=Dachgeschoss&ohne_weg=Mietkauf (nur, was sich ändern soll; 0 heißt egal)
 Schreib sie als [Auf die Merkliste setzen](Adresse) und setz die echte Kennung ein. Text in der Adresse kodierst du: + für ein Leerzeichen, %26 für &, %0A für eine neue Zeile, %28 und %29 für Klammern. Ohne meinen Klick ändert sich nichts, sag also nie, etwas sei schon eingetragen. Texte an Anbieter schreibst du mir zuerst ganz hin und gibst mir darunter den Link dazu. Senden kann nur ich selbst. Schreib darin nichts über unsere Rechnung oder Preisvorstellung, wenn ich es nicht ausdrücklich will.`;
 
 function searchText({ werte: w, arten }) {
   const to = (low, high, show) => [low && `ab ${show(low)}`, high && `bis ${show(high)}`].filter(Boolean).join(" ") || "egal";
-  return lines([["Objektart", w.arten.map((k) => arten[k]).join(", ")], ["Kaufpreis", to(w.preis_ab, w.preis_bis, fmtEur)], ["Wohnfläche", to(w.flaeche_ab, w.flaeche_bis, (x) => `${fmtNum(x)} m²`)],
+  return lines([["Objektart", w.arten.map((k) => arten[k]).join(", ")], ["Kaufpreis", to(w.preis_ab, w.preis_bis, fmtEur)], ["Mehrfamilienhäuser", w.preis_bis_mfh && `bis ${fmtEur(w.preis_bis_mfh)}`], ["Wohnfläche", to(w.flaeche_ab, w.flaeche_bis, (x) => `${fmtNum(x)} m²`)],
     ["Orte", `${w.orte.map((o) => o.name).join(", ")}, jeweils ${w.umkreis} km rundherum${w.orte.length > 1 && w.dazwischen ? " und alles dazwischen" : ""}`], ["Wegbleiben Angebote mit diesen Wörtern", w.ohne.join(", ")]]);
 }
 

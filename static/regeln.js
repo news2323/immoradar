@@ -1,8 +1,8 @@
 // Einstellungen „Bewertung“ und „Suche“: womit gerechnet und wonach gesucht wird. Beides gilt für alle, die ImmoRadar benutzen.
 // Neue Werte der Rechnung gelten am Mac sofort. Online rechnet der Mac, deshalb gibt es dort „Übernehmen“.
-import { $, $$, esc, fmtEur, fmtNum, count, fmtWhen, fmtNext, icon, lineHtml, setHtml, toast, numberOf, names } from "./util.js?v=05837727a1";
-import { CLOUD, api, macState } from "./cloud.js?v=05837727a1";
-import { showErrors } from "./post.js?v=05837727a1";
+import { $, $$, esc, fmtEur, fmtNum, count, fmtWhen, fmtNext, icon, lineHtml, setHtml, toast, numberOf, names } from "./util.js?v=98885a948b";
+import { CLOUD, api, macState } from "./cloud.js?v=98885a948b";
+import { showErrors } from "./post.js?v=98885a948b";
 
 let app = {};                           // Funktionen aus app.js
 let calc = null, search = null;         // was gilt, zuletzt geladen
@@ -151,7 +151,8 @@ export async function loadCalc() {
 }
 
 // ------------------------------------------------------------------ Suche
-const NUMBERS = [["preis_ab", "Kaufpreis von (€)"], ["preis_bis", "Kaufpreis bis (€)"], ["flaeche_ab", "Wohnfläche von (m²)"], ["flaeche_bis", "Wohnfläche bis (m²)"]];
+const NUMBERS = [["preis_ab", "Kaufpreis von (€)"], ["preis_bis", "Kaufpreis bis (€)"], ["flaeche_ab", "Wohnfläche von (m²)"], ["flaeche_bis", "Wohnfläche bis (m²)"], ["preis_bis_mfh", "Mehrfamilienhäuser bis (€)"]];
+const isShown = (key) => key !== "preis_bis_mfh" || (draft.arten.includes("mehrfamilienhaus") && draft.arten.length > 1);       // eigene Grenze nur neben anderen Arten
 const shownNumber = (x) => (x == null ? "" : x.toLocaleString("de-DE"));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const searchChanges = () => Object.keys(draft).filter((k) => !same(draft[k], search.werte[k]));
@@ -162,7 +163,7 @@ const adder = (kind, label, max) => `<div class="adder"><input data-add="${kind}
 
 const whatHtml = () => `<h3>Was gesucht wird</h3>
     <div class="pills" role="group" aria-label="Objektart">${Object.entries(search.arten).map(([k, label]) => `<button type="button" class="pill ${draft.arten.includes(k) ? "on" : ""}" data-kind="${k}" aria-pressed="${draft.arten.includes(k)}">${esc(label)}</button>`).join("")}</div>
-    <div class="fields pairs">${NUMBERS.map(([key, label]) => `<label><span>${label}</span><input name="${key}" type="text" inputmode="numeric" maxlength="12" placeholder="egal" value="${shownNumber(draft[key])}"></label>`).join("")}</div>`;
+    <div class="fields pairs">${NUMBERS.filter(([key]) => isShown(key)).map(([key, label]) => `<label><span>${label}</span><input name="${key}" type="text" inputmode="numeric" maxlength="12" placeholder="${key === "preis_bis_mfh" ? "wie Kaufpreis bis" : "egal"}" value="${shownNumber(draft[key])}"></label>`).join("")}</div>`;
 
 const whereHtml = () => `<h3>Wo gesucht wird</h3>
     <div class="chips">${draft.orte.map((o, i) => chip("orte", i, o.name, o.kreis && !o.kreis.includes(o.name) ? o.kreis : "")).join("")}</div>
@@ -176,9 +177,10 @@ const withoutHtml = () => `<h3>Was wegbleibt</h3>
     ${adder("ohne", "Wort, zum Beispiel Erbbaurecht", 60)}`;
 
 function portalsHtml() {
-  const urls = Object.entries(search.adressen || {}).flatMap(([k, list]) => (list || []).map((u) => [names.sources[k] || k, u]));
+  const urls = Object.entries(search.adressen || {}).flatMap(([k, list]) => (list || []).map((u) => [names.sources[k] || k, u])), turn = search.reihum;
   return `<h3>Portale</h3>
     <p>Treffer von ImmoScout24 und ImmoMetrica kommen per E-Mail. Was dort gesucht wird, steht im Suchauftrag im Konto beim Portal, nicht hier.</p>
+    ${turn?.orte ? `<p>Bei Kleinanzeigen geht die Suche Ort für Ort durch, reihum ${turn.orte} Orte und Stadtteile. Jeder kommt etwa ${turn.tage > 1 ? `alle ${turn.tage} Tage` : "jeden Tag"} dran.</p>` : ""}
     ${search.adressen ? `<details class="fold" ${$("#search-portals details")?.open ? "open" : ""}><summary>${count(urls.length, "Seite wird", "Seiten werden")} durchsucht${icon("chevron")}</summary>
       <ul>${urls.map(([label, u]) => `<li><b>${esc(label)}:</b> <a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u.replace(/^https:\/\/(www\.)?/, ""))}</a></li>`).join("")}</ul></details>`
     : "<p>Welche Seiten für die neuen Orte durchsucht werden, stellt die nächste Suche zusammen.</p>"}

@@ -1,8 +1,8 @@
 // Was Claude im eigenen Konto vorschlägt, kommt als Link zurück (#tu/…, siehe uebergabe.js). Zeigen geht sofort, ändern erst nach einem Ja.
 // Dazu „Angebot hinzufügen“, das sich auf demselben Weg ausfüllen lässt. Einen Link zum Senden gibt es nicht.
-import { $, esc, fmtEur, placeOf, toast, numberOf } from "./util.js?v=05837727a1";
-import { api, macState } from "./cloud.js?v=05837727a1";
-import { letterFor } from "./post.js?v=05837727a1";
+import { $, esc, fmtEur, placeOf, toast, numberOf } from "./util.js?v=98885a948b";
+import { api, macState } from "./cloud.js?v=98885a948b";
+import { letterFor } from "./post.js?v=98885a948b";
 
 let app = {};                       // Funktionen aus app.js
 const yesNo = (x) => ({ ja: true, nein: false }[String(x || "").trim().toLowerCase()] ?? null);
@@ -29,7 +29,8 @@ function dialog({ title, body, yes, run, wide = false }) {
 
 // ------------------------------------------------------------------ Angebot hinzufügen
 const FIELDS = [["url", "Link zum Inserat", "full", "link"], ["title", "Titel", "full", "titel"], ["price", "Kaufpreis in €", "third", "preis"], ["living_area", "Wohnfläche in m²", "third", "flaeche"], ["rooms", "Zimmer", "third", "zimmer"],
-  ["zip", "PLZ", "third", "plz"], ["city", "Ort", "most", "ort"], ["rent_monthly", "Kaltmiete in €", "third", "kaltmiete"], ["hausgeld", "Hausgeld in €", "third", "hausgeld"], ["year_built", "Baujahr", "third", "baujahr"]];
+  ["zip", "PLZ", "third", "plz"], ["city", "Ort", "most", "ort"], ["rent_monthly", "Kaltmiete in €", "third", "kaltmiete"], ["hausgeld", "Hausgeld in €", "third", "hausgeld"], ["year_built", "Baujahr", "third", "baujahr"], ["units", "Wohnungen im Haus", "third", "wohnungen"]];
+const KINDS = { wohnung: "Wohnung", mehrfamilienhaus: "Mehrfamilienhaus", haus: "Haus" };
 const TEXTS = ["url", "title", "zip", "city"];
 
 /** first: Werte aus einem Link, sonst ist alles leer. */
@@ -40,6 +41,7 @@ export function addOffer(first = new URLSearchParams()) {
     title: "Angebot hinzufügen", wide: true, yes: "Hinzufügen",
     body: `<p>Bei einem Link von Kleinanzeigen liest der Mac den Rest selbst. Sonst braucht es Kaufpreis, Wohnfläche und Ort.</p>
       <div class="fields">${FIELDS.map(field).join("")}
+        <label class="third"><span>Objektart</span><select name="kind"><option value="">aus dem Titel</option>${Object.entries(KINDS).map(([k, label]) => `<option value="${k}" ${first.get("art") === k ? "selected" : ""}>${label}</option>`).join("")}</select></label>
         <label class="third"><span>Vermietet</span><select name="rented"><option value="">weiß nicht</option><option value="ja" ${let_ === true ? "selected" : ""}>ja</option><option value="nein" ${let_ === false ? "selected" : ""}>nein</option></select></label></div>
       <label class="switch-row"><input type="checkbox" name="gemerkt" ${yesNo(first.get("merken")) === false ? "" : "checked"}><span>Gleich auf die Merkliste</span></label>`,
     run: async (form) => {
@@ -50,6 +52,7 @@ export function addOffer(first = new URLSearchParams()) {
         if (text) angaben[key] = x;
       }
       if (form.rented.value) angaben.rented = form.rented.value === "ja";
+      if (form.kind.value) angaben.property_type = form.kind.value;
       const readable = /^https:\/\/(www\.|m\.)?kleinanzeigen\.de\/s-anzeige\//.test(angaben.url || "");
       if (!readable && !(angaben.price && angaben.living_area && (angaben.city || angaben.zip))) throw new Error("Es fehlt noch etwas: Kaufpreis, Wohnfläche und Ort oder PLZ müssen dabei sein");
       const r = await api("/api/listings", { method: "POST", body: JSON.stringify({ angaben, gemerkt: form.gemerkt.checked }) });
@@ -63,7 +66,8 @@ const HINT = '<p class="hint">Der Vorschlag kommt aus einem Link, zum Beispiel a
 /** Je Zeile: was, neuer Wert, bisheriger Wert */
 const linesHtml = (rows) => rows.map(([label, now, before]) => `<div class="line"><span>${esc(label)}</span><b>${esc(now)}${before && before !== now ? `<small>bisher ${esc(before)}</small>` : ""}</b></div>`).join("");
 const exact = (x) => `${x.toLocaleString("de-DE", Number.isInteger(x) ? {} : { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
-const OWN = { kaltmiete: ["rent_monthly", "Kaltmiete", exact], hausgeld: ["hausgeld", "Hausgeld", exact], baujahr: ["year_built", "Baujahr", String] };
+const OWN = { kaltmiete: ["rent_monthly", "Kaltmiete", exact], hausgeld: ["hausgeld", "Hausgeld", exact], baujahr: ["year_built", "Baujahr", String],
+  flaeche: ["living_area", "Wohnfläche", (x) => `${x.toLocaleString("de-DE")} m²`], wohnungen: ["units", "Wohnungen", String] };
 const STATES = { neu: "Neu", kontaktiert: "Kontaktiert", besichtigt: "Besichtigt", verworfen: "Verworfen" };
 
 /** Je Link: was gefragt wird und was nach dem Ja geschieht. */
@@ -85,6 +89,7 @@ const CHANGES = {
     return { title: "Notiz hinzufügen?", more: `<p class="quote">${esc(text)}</p>`, run: () => app.note(it, [it.notes?.trimEnd(), text].filter(Boolean).join("\n")) };
   },
   async entwurf(p, it) {
+    if (it.auction_at) throw new Error("Bei einer Zwangsversteigerung gibt es keinen Anbieter, dem man schreiben kann");
     const words = (p.get("text") || "").trim().slice(0, 19000);
     if (!words) throw new Error("In dem Link steht kein Text");
     const { title, text, replaces, lost, run } = await letterFor(it, words);
@@ -96,6 +101,7 @@ const CHANGES = {
       if (!p.get(name)) continue;
       own[key] = numberOf(p.get(name));
       if (own[key] == null) throw new Error(`${label}: „${p.get(name)}“ ist keine Zahl`);
+      if (key === "living_area" && it.living_area && it.own_values?.living_area == null) throw new Error("Die Wohnfläche steht im Inserat und lässt sich nicht ändern");
       rows.push([label, show(own[key]), it[key] == null ? "" : show(it[key])]);
     }
     const rented = yesNo(p.get("vermietet"));
@@ -108,7 +114,7 @@ const CHANGES = {
 // ------------------------------------------------------------------ Einstellungen, sie gelten für alle
 const CALC = { verhandlung: "verhandlung", zins: "zins", tilgung: "tilgung", ruecklage: "ruecklage_eur_qm_monat", mietausfall: "mietausfall",
   mietspiegel: "mietspiegel_anpassung", baujahr: "baujahr_unbekannt", knapp: "knapp_dran_ab", mindestpreis: "min_preis_qm_plausibel" };
-const SEARCH = { preis_ab: ["Kaufpreis von", "€"], preis_bis: ["Kaufpreis bis", "€"], flaeche_ab: ["Wohnfläche von", "m²"], flaeche_bis: ["Wohnfläche bis", "m²"], umkreis: ["Umkreis", "km"] };
+const SEARCH = { preis_ab: ["Kaufpreis von", "€"], preis_bis: ["Kaufpreis bis", "€"], preis_bis_mfh: ["Mehrfamilienhäuser bis", "€"], flaeche_ab: ["Wohnfläche von", "m²"], flaeche_bis: ["Wohnfläche bis", "m²"], umkreis: ["Umkreis", "km"] };
 const list = (text) => (text || "").split(",").map((x) => x.trim()).filter(Boolean);
 const signedNumber = (text) => { const x = numberOf(text.trim().replace(/^[-−]/, "")); return x != null && /^\s*[-−]/.test(text) ? -x : x; };
 
@@ -129,7 +135,7 @@ const SETTINGS = {
     const s = await api("/api/suche"), werte = {}, rows = [], was = s.werte;
     for (const [name, [label, unit]] of Object.entries(SEARCH)) {
       if (!p.get(name)) continue;
-      const x = numberOf(p.get(name)), show = (v) => (v == null ? "egal" : `${v.toLocaleString("de-DE")} ${unit}`), next = name === "umkreis" ? x : x || null;
+      const x = numberOf(p.get(name)), show = (v) => (v == null ? (name === "preis_bis_mfh" ? "wie andere Angebote" : "egal") : `${v.toLocaleString("de-DE")} ${unit}`), next = name === "umkreis" ? x : x || null;
       if (x == null || (name === "umkreis" && (x < s.umkreis[0] || x > s.umkreis[1]))) throw new Error(name === "umkreis" ? `Der Umkreis muss zwischen ${s.umkreis[0]} und ${s.umkreis[1]} km liegen` : `${label}: „${p.get(name)}“ ist keine Zahl`);
       if (next === was[name]) continue;
       werte[name] = next;
@@ -166,7 +172,7 @@ const SHOWS = {
   },
   suchen(p) {
     const rented = yesNo(p.get("vermietet"));
-    app.showFiltered(some({ q: p.get("text"), price_max: numberOf(p.get("preis_bis")), area_min: numberOf(p.get("flaeche_ab")), rented: rented == null ? null : String(rented) }));
+    app.showFiltered(some({ q: p.get("text"), price_max: numberOf(p.get("preis_bis")), area_min: numberOf(p.get("flaeche_ab")), property_type: ["wohnung", "haus", "mehrfamilienhaus"].find((x) => x === p.get("art")), ...(yesNo(p.get("versteigerung")) ? { group: "auction", sort: "termin" } : {}), rented: rented == null ? null : String(rented) }));
   },
   rechner(p) {
     const years = numberOf(p.get("jahre"));

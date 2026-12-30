@@ -261,6 +261,7 @@ button.row:hover .row-title { color: var(--link); }
 .tag.new { background: #e5f1ff; color: #0059b3; }
 .tag.good { background: #e4f7e8; color: #006e0a; }
 .tag.gone { background: #fff1e3; color: var(--orange); }
+.tag.auction { background: #efedfc; color: #4b41a3; }
 .offer.off .photo img { opacity: .45; filter: grayscale(1); }
 .offer.off .offer-title, .offer.off .offer-num b { color: var(--text-2); }
 
@@ -299,7 +300,7 @@ button.row:hover .row-title { color: var(--link); }
   .offer > .photo { border-radius: 8px; }
   .offer-tools { position: absolute; top: 8px; right: 0; margin: 0 -8px 0 0; }
   .offer-tools .icon-btn:not(.star) { display: none; }
-  .offer-place { padding-right: 30px; }
+  .offer-place { flex-wrap: wrap; row-gap: 2px; padding-right: 30px; }
   .offer-num.calc { min-width: 0; }
   .offer-num.calc small > span { display: none; }
   .offer-num.price { padding-right: 0; }
@@ -386,7 +387,7 @@ button.row:hover .row-title { color: var(--link); }
 .own-input { position: relative; display: block; }
 .own-input input:not([type=checkbox]), .own-fields select { width: 100%; font-size: 14px; }
 .own-input em { position: absolute; top: 8px; right: 12px; color: var(--text-2); font-size: 14px; font-style: normal; }
-.check .own-now { margin-top: 10px; }
+.check .own-now, .check-top + .desc, #auction .hint { margin-top: 10px; }
 .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 28px; }
 .facts .line:nth-child(2) { border-top: 0; }
 .desc { color: var(--text-2); font-size: 14.5px; line-height: 1.55; white-space: pre-line; overflow-wrap: anywhere; }

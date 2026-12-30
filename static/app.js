@@ -1,15 +1,15 @@
 // ImmoRadar Dashboard – ohne Build-Schritt, reines ES-Modul.
 // Derselbe Code läuft am Mac und online; woher die Daten kommen, regelt cloud.js.
-import { $, $$, esc, fmtEur, fmtNum, pct, count, ago, fmtDate, fmtWhen, icon, lineHtml, setHtml, toast, placeOf, realPhoto, keyword, coverOf, isNew, offState, lastSeen, offerHtml, offersHead, shownOffers, names } from "./util.js?v=05837727a1";
-import { CLOUD, api, refresh, macState, settingsPending, person, logout, NeedLogin, showLogin } from "./cloud.js?v=05837727a1";
-import { initPost, loadInquiries, loadDocuments, drawerDocs, inquiryPanel, showInquiry, openLetter, closeViewer, isWriting } from "./post.js?v=05837727a1";
-import { initCalculator, showCalculator, financePanel, fillCalculator } from "./rechner.js?v=05837727a1";
-import { initDossier, showObject, leaveObject, openObject } from "./auswertung.js?v=05837727a1";
-import { initChat, openChat, chatPlace, chatChanged } from "./chat.js?v=05837727a1";
-import { initLinks, openLink, addOffer } from "./tun.js?v=05837727a1";
-import { initRules, loadCalc, loadSearch, applySetting } from "./regeln.js?v=05837727a1";
-import { initSend, loadSend } from "./send.js?v=05837727a1";
-import { initStart, loadStart, renderNumbers, countsOf, topLabel, troubleOf } from "./start.js?v=05837727a1";
+import { $, $$, esc, fmtEur, fmtNum, pct, count, ago, fmtDate, fmtWhen, icon, lineHtml, setHtml, toast, placeOf, realPhoto, keyword, coverOf, isNew, offState, lastSeen, offerHtml, offersHead, shownOffers, names, unitsText, auctionWhen } from "./util.js?v=98885a948b";
+import { CLOUD, api, refresh, macState, settingsPending, person, logout, NeedLogin, showLogin } from "./cloud.js?v=98885a948b";
+import { initPost, loadInquiries, loadDocuments, drawerDocs, inquiryPanel, showInquiry, openLetter, closeViewer, isWriting } from "./post.js?v=98885a948b";
+import { initCalculator, showCalculator, financePanel, fillCalculator } from "./rechner.js?v=98885a948b";
+import { initDossier, showObject, leaveObject, openObject } from "./auswertung.js?v=98885a948b";
+import { initChat, openChat, chatPlace, chatChanged } from "./chat.js?v=98885a948b";
+import { initLinks, openLink, addOffer } from "./tun.js?v=98885a948b";
+import { initRules, loadCalc, loadSearch, applySetting } from "./regeln.js?v=98885a948b";
+import { initSend, loadSend } from "./send.js?v=98885a948b";
+import { initStart, loadStart, renderNumbers, countsOf, topLabel, troubleOf } from "./start.js?v=98885a948b";
 
 let online = null, claude = null;       // Einstellungen „Online-Zugang“ und „Claude“, gibt es nur am Mac
 let first = null;                       // die ersten Zahlen; bis sie da sind, stehen Platzhalter auf der Seite
@@ -131,7 +131,7 @@ async function showDocuments() {
 // ------------------------------------------------------------------- Gespräch mit Claude: worum es geht und was es ändert
 function place() {
   const it = state.open ? state.item : null, doc = it ? null : state.view === "unterlagen" ? openObject() : state.view === "anfragen" ? openLetter() : null;
-  return { ansicht: state.view, about: doc?.about || (doc ? state.view : "angebot"), uid: it?.uid || doc?.uid || null, label: it ? `${placeOf(it)}, ${fmtEur(it.price)}` : doc?.label || "" };
+  return { ansicht: state.view, about: doc?.about || (doc ? state.view : it?.auction_at ? "versteigerung" : "angebot"), uid: it?.uid || doc?.uid || null, label: it ? `${placeOf(it)}, ${fmtEur(it.price)}` : doc?.label || "" };
 }
 
 function showFiltered(filter) {
@@ -173,11 +173,20 @@ function renderCounts() {
   renderGroups();
 }
 
+/** Versteigerungen stehen nach dem Termin, alles andere nach der Rechnung. */
+function setGroup(group) {
+  const f = state.filters;
+  f.group = group;
+  if (group === "auction") f.sort = "termin"; else if (f.sort === "termin") f.sort = "beste";
+}
+
 function renderGroups() {
   const s = state.stats;
   if (!s) return;
   const n = countsOf(s);
   const groups = [["", "Alle", s.active], ["top", topLabel(s), n.top], ["near", "Knapp dran", n.near], ["new", "Neu", n.new], ["dropped", "Preis gesenkt", n.dropped]];
+  if (s.houses) groups.push(["house", "Mehrfamilienhäuser", s.houses]);
+  if (s.auctions) groups.push(["auction", "Versteigerungen", s.auctions]);
   if (s.out) groups.push(["out", "Aussortiert", s.out]);
   setHtml($("#f-group"), groups.map(([key, label, k]) => `<button class="pill ${state.filters.group === key ? "on" : ""} ${key === "out" ? "apart" : ""}" data-group="${key}" aria-pressed="${state.filters.group === key}">${label}<small>${(k ?? 0).toLocaleString("de-DE")}</small></button>`).join(""));
 }
@@ -185,7 +194,7 @@ function renderGroups() {
 /** Von der Übersicht: genau die Angebote zeigen, die die Zahl dort meint. */
 function showGroup(group) {
   resetFilters();
-  state.filters.group = group;
+  setGroup(group);
   setView("angebote");
 }
 
@@ -244,9 +253,9 @@ function marksHtml(it) {
     lastSeen(it) && ["", lastSeen(it)],
     isNew(it) && ["new", "Neu"],
     it.price_dropped && it.previous_price && ["good", `Preis gesenkt, vorher ${fmtEur(it.previous_price)}`],
-    auction && ["warn", "Versteigerung"],
+    it.auction_at ? ["warn", `Zwangsversteigerung am ${auctionWhen(it)}`] : auction && ["warn", "Versteigerung"],
     it.rented && ["", "Vermietet"],
-    it.commission_free && ["", "Provisionsfrei"],
+    it.commission_free && !it.auction_at && ["", "Provisionsfrei"],
     it.seller_type === "privat" && ["", "Von privat"],
     it.gross_yield && ["", `Rendite ${pct(it.gross_yield)}`],
   ].filter(Boolean).map(([cls, text]) => `<span class="${cls}">${esc(text)}</span>`).join("");
@@ -390,7 +399,7 @@ function rentHtml(it, qc) {
   return `<details class="fold" data-fold="miete" ${remembered.get("immo_miete") === "0" ? "" : "open"}><summary>So entsteht die ${qc.rent_basis_kind === "ist" ? "Vergleichsmiete" : "Miete"}${icon("chevron")}</summary>
       ${parts}
       ${lineHtml("Laut Mietspiegel je m²", `${euro(qc.rent_market_sqm)} €/m²`, true)}
-      ${lineHtml(`Für ${fmtNum(it.living_area)} m²`, `${fmtEur(qc.rent_market)} / Mon.`, true)}
+      ${lineHtml(`Für ${fmtNum(it.living_area)} m²${qc.units > 1 ? ` (${qc.units_assumed ? "etwa " : ""}${qc.units} Wohnungen)` : ""}`, `${fmtEur(qc.rent_market)} / Mon.`, true)}
       ${qc.rent_range ? lineHtml("Übliche Spanne", `${fmtEur(qc.rent_range[0])} bis ${fmtEur(qc.rent_range[1])}`) : ""}
       <p class="hint">${notes.join("<br>")}</p>
     </details>`;
@@ -398,7 +407,8 @@ function rentHtml(it, qc) {
 
 function checkPanel(it) {
   const qc = it.quickcheck;
-  if (!qc) return `<section class="panel check"><h3>Rechnung<button class="link" data-ask>Mit Claude prüfen</button></h3><p class="desc">Ohne Preis und Wohnfläche nicht berechenbar.</p></section>`;
+  if (!qc) return `<section class="panel check"><h3>Rechnung<button class="link" data-ask>Mit Claude prüfen</button></h3>${it.need_sqm ? `<div class="check-top"><span class="check-num">ab ${fmtNum(it.need_sqm)} m²</span><p>Ab etwa dieser Wohnfläche geht die Rechnung beim Verkehrswert von ${fmtEur(it.price)} auf.</p></div>` : ""}
+    <p class="desc">${it.auction_at ? "Das ZVG-Portal nennt keine Wohnfläche, sie steht im Gutachten. Trag sie hier ein, dann rechnet ImmoRadar sofort." : "Ohne Preis und Wohnfläche nicht berechenbar."}</p>${it.price && !it.living_area ? ownHtml(it) : ""}</section>`;
   const p = qc.params || {}, c = coverOf(it, nearFrom());
   const de = (v) => String(v).replace(".", ","), share = (v) => `${de(+(v * 100).toFixed(2))} %`, month = (v) => `${fmtEur(v)} / Mon.`;
   const kind = qc.rent_own ? "Kaltmiete, selbst eingetragen" : qc.rent_basis_kind === "ist" ? "Kaltmiete laut Inserat" : qc.rent_estimated_from_neighbour ? "Kaltmiete, geschätzt" : "Kaltmiete laut Mietspiegel";
@@ -408,7 +418,7 @@ function checkPanel(it) {
   const bar = (label, v, cls) => `<div class="compare ${cls}"><span>${label}</span><b>${month(v)}</b><i><i style="width:${Math.max(1, Math.round((v / max) * 100))}%"></i></i></div>`;
   const notes = [
     over == null ? "" : `Die Miete liegt ${Math.abs(over)} % ${over > 0 ? "über" : "unter"} dem Mietspiegel.`,
-    qc.rented && qc.rent_basis_kind !== "ist" ? "Laut Inserat vermietet, die Miete steht aber nicht drin. Beim Anbieter erfragen." : "",
+    !qc.rented || qc.rent_basis_kind === "ist" ? "" : it.property_type === "mehrfamilienhaus" ? "Laut Inserat vermietet. Eine Miete für das ganze Haus hat ImmoRadar dort nicht gefunden. Stehen im Text Mieten je Wohnung, tragt ihre Summe unten als Kaltmiete ein." : "Laut Inserat vermietet, die Miete steht aber nicht drin. Beim Anbieter erfragen.",
     qc.hausgeld ? `Hausgeld ${it.own_values?.hausgeld == null ? "laut Inserat" : "selbst eingetragen"}: ${month(qc.hausgeld)}` : "",
   ].filter(Boolean);
   return `<section class="panel check">
@@ -418,7 +428,7 @@ function checkPanel(it) {
     ${qc.rent_note ? `<p class="caution"><b>Vor dem Kauf prüfen:</b> ${esc(qc.rent_note)}.</p>` : ""}
     ${mentioned.length ? `<p class="caution"><b>Im Inserat erwähnt:</b> ${esc(mentioned.join(", "))}</p>` : ""}
     <details class="fold" data-fold="rechnung" ${remembered.get("immo_rechnung") === "0" ? "" : "open"}><summary>So wird gerechnet${icon("chevron")}</summary>
-      ${lineHtml(`Kaufpreis − ${Math.round(p.verhandlung * 100)} % Verhandlung`, fmtEur(qc.price_negotiated))}
+      ${lineHtml(qc.auction ? "Verkehrswert laut Gericht" : `Kaufpreis − ${Math.round(p.verhandlung * 100)} % Verhandlung`, fmtEur(qc.price_negotiated))}
       ${p.zins != null ? lineHtml(`Zins ${share(p.zins)} im Jahr`, month(qc.zins_month)) : ""}
       ${p.tilgung != null ? lineHtml(`Tilgung ${share(p.tilgung)} im Jahr`, month(qc.tilgung_month)) : ""}
       ${lineHtml(p.zins != null ? "Bankrate" : `Bankrate (Zins + Tilgung ${share(p.annuitaet)})`, month(qc.rate_month))}
@@ -426,9 +436,9 @@ function checkPanel(it) {
       ${lineHtml("Kosten im Monat", month(qc.cost_month), true)}
       ${lineHtml(kind, qc.rent_basis ? month(qc.rent_basis) : "unbekannt")}
       ${qc.rent_basis ? lineHtml(`Mietausfallwagnis (${share(p.mietausfall || 0)})`, `− ${month(qc.vacancy_month)}`) + lineHtml("Miete nach Ausfallwagnis", month(qc.rent_net), true) : ""}
-      ${qc.break_even_price ? lineHtml("Geht auf bis Angebotspreis", fmtEur(qc.break_even_price)) : ""}
+      ${qc.break_even_price ? lineHtml(qc.auction ? "Geht auf bis zu einem Gebot von" : "Geht auf bis Angebotspreis", fmtEur(qc.break_even_price)) : ""}
       ${notes.length ? `<p class="hint">${notes.join("<br>")}</p>` : ""}
-      <p class="hint">Vor dem Kauf trotzdem prüfen: Zustand, Lage, Hausgeld, Rücklagen der WEG, Protokolle der Eigentümerversammlungen, Kaufnebenkosten und eure Finanzierung.</p>
+      <p class="hint">Vor dem Kauf trotzdem prüfen: ${it.property_type === "mehrfamilienhaus" || it.property_type === "haus" ? "Zustand von Dach, Fassade, Heizung und Leitungen, Lage, Mietverträge" : "Zustand, Lage, Hausgeld, Rücklagen der WEG, Protokolle der Eigentümerversammlungen"}, Kaufnebenkosten und eure Finanzierung.</p>
     </details>
     ${rentHtml(it, qc)}
     ${ownHtml(it)}
@@ -436,19 +446,21 @@ function checkPanel(it) {
 }
 
 // Was ihr besser wisst als das Inserat, zum Beispiel die Kaltmiete aus dem Mietvertrag. Dieselben Felder wie OWN in eigene.py
-const OWN = { rent_monthly: ["Kaltmiete", "€"], hausgeld: ["Hausgeld", "€"], year_built: ["Baujahr", ""] };
-const ownText = (own) => [...Object.entries(OWN).filter(([key]) => own[key] != null).map(([key, [label, unit]]) => `${label} ${unit ? fmtEur(own[key]) : own[key]}`), own.rented == null ? "" : own.rented ? "vermietet" : "frei"].filter(Boolean).join(", ");
+const OWN = { living_area: ["Wohnfläche", "m²"], units: ["Wohnungen", ""], rent_monthly: ["Kaltmiete", "€"], hausgeld: ["Hausgeld", "€"], year_built: ["Baujahr", ""] };
+/** Die Wohnfläche nur, wenn das Inserat keine nennt, die Zahl der Wohnungen nur beim ganzen Haus. Dort gibt es dafür kein Hausgeld. */
+const ownFields = (it) => { const own = it.own_values || {}, house = it.property_type === "mehrfamilienhaus"; return Object.entries(OWN).filter(([k]) => own[k] != null || (k === "living_area" ? !it.living_area : k === "units" ? house : k !== "hausgeld" || !house)); };
+const ownText = (own) => [...Object.entries(OWN).filter(([key]) => own[key] != null).map(([key, [label, unit]]) => `${label} ${unit === "€" ? fmtEur(own[key]) : unit ? `${fmtNum(own[key])} ${unit}` : own[key]}`), own.rented == null ? "" : own.rented ? "vermietet" : "frei"].filter(Boolean).join(", ");
 
 function ownHtml(it) {
   const own = it.own_values || {}, text = ownText(own);
   const field = ([key, [label, unit]]) => `<label><span>${label}</span><span class="own-input"><input name="${key}" inputmode="decimal" autocomplete="off" value="${own[key] == null ? "" : String(own[key]).replace(".", ",")}" placeholder="${it[key] == null ? "unbekannt" : esc(String(Math.round(it[key])))}">${unit ? `<em>${unit}</em>` : ""}</span></label>`;
-  return `<details class="fold own"><summary>${text ? "Eigene Werte ändern" : "Eigene Werte eintragen"}${icon("chevron")}</summary>
+  return `<details class="fold own" ${it.living_area ? "" : "open"}><summary>${text ? "Eigene Werte ändern" : "Eigene Werte eintragen"}${icon("chevron")}</summary>
       <form id="own-form" autocomplete="off">
-        <div class="own-fields">${Object.entries(OWN).map(field).join("")}
+        <div class="own-fields">${ownFields(it).map(field).join("")}
           <label><span>Vermietet</span><select name="rented"><option value="">laut Inserat</option><option value="ja" ${own.rented === true ? "selected" : ""}>ja</option><option value="nein" ${own.rented === false ? "selected" : ""}>nein</option></select></label></div>
         <div class="actions wrap"><button class="btn small">Übernehmen</button>${text ? '<button type="button" class="link" data-own-reset>Alle herausnehmen</button>' : ""}</div>
       </form>
-      <p class="hint">Sie gelten statt der Angabe im Inserat, auch nach dem nächsten Suchlauf. Ein leeres Feld nimmt den Wert wieder heraus.</p></details>
+      <p class="hint">${it.property_type === "mehrfamilienhaus" ? "Kaltmiete heißt hier: alle Wohnungen zusammen. " : ""}Sie gelten statt der Angabe im Inserat, auch nach dem nächsten Suchlauf. Ein leeres Feld nimmt den Wert wieder heraus.</p></details>
     ${text ? `<p class="hint own-now">${it.pending_values ? `<i>Wird neu gerechnet, sobald der Mac die Werte hat.</i> ` : ""}Eigene Werte: ${esc(text)}</p>` : ""}`;
 }
 
@@ -457,6 +469,7 @@ async function saveOwn(uid, werte) {
   const r = await api(`/api/listings/${encodeURIComponent(uid)}/werte`, { method: "PUT", body: JSON.stringify({ werte }) });
   toast(r.ausstehend ? `Gespeichert. ${macState().on ? "Neu gerechnet wird in den nächsten Minuten." : "Neu gerechnet wird, sobald der Mac wieder an ist."}` : "Übernommen und neu gerechnet", 4000);
   showAgain(uid);
+  follow();
 }
 
 /** Ein Angebot hat sich geändert: offene Details, Zahlen und Listen neu laden. */
@@ -468,7 +481,7 @@ function showAgain(uid) {
 
 function readOwn(form, it) {
   const own = it.own_values || {}, out = {};
-  for (const key of Object.keys(OWN)) {
+  for (const [key] of ownFields(it)) {
     const text = form[key].value.replace(/[\s.€]/g, "").replace(",", "."), x = text === "" ? null : Number(text);
     if (Number.isNaN(x)) { form[key].focus(); toast(`${OWN[key][0]}: Bitte eine Zahl eintragen`); return null; }
     if (x !== (own[key] ?? null)) out[key] = x;
@@ -482,6 +495,8 @@ function factsPanel(it) {
   const market = it.price_per_sqm && it.market_price_sqm ? Math.round((it.price_per_sqm / it.market_price_sqm - 1) * 100) : null;
   const facts = [
     ["Objektart", typeLabel(it.property_type)],
+    ["Wohnungen", unitsText(it).replace(/ Wohnung(en)?$/, "")],
+    ["Gewerbe im Haus", it.quickcheck?.shops ? "ja" : ""],
     ["Grundstück", it.plot_area && `${fmtNum(it.plot_area)} m²`],
     ["Vermietet", it.rented == null ? "" : it.rented ? "ja" : "nein"],
     ["Energieklasse", it.energy_class],
@@ -507,6 +522,19 @@ const descHtml = (text) => esc(text
   .replace(/\\([-*_#+.!()[\]])/g, "$1")
   .trim()).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replaceAll("**", "");
 
+/** Zwangsversteigerung: Statt eines Anbieters gibt es nur das Gericht und sein Gutachten. */
+function auctionPanel(it) {
+  return `<section class="panel" id="auction"><h3>Zwangsversteigerung</h3>
+    ${lineHtml("Termin", auctionWhen(it), true)}
+    ${it.auction_ref ? lineHtml("Aktenzeichen", esc(it.auction_ref)) : ""}
+    ${it.price ? `${lineHtml("Verkehrswert laut Gericht", fmtEur(it.price))}${lineHtml("Hälfte davon", fmtEur(it.price / 2))}${lineHtml("Ein Zehntel als Sicherheit", fmtEur(it.price / 10))}` : ""}
+    <p class="hint">Unter der Hälfte gibt es beim ersten Mal keinen Zuschlag. Bei einem späteren Termin kann diese Grenze schon weggefallen sein (${lawHtml("85a")}). Ein Zehntel müsst ihr am Termin auf Verlangen als Sicherheit leisten (${lawHtml("68")}). Für Mängel haftet niemand (${lawHtml("56")}).</p>
+    <p class="hint">Gericht, Fotos und Gutachten stehen im ZVG-Portal. Das Gutachten darf ImmoRadar dort nicht selbst abholen. Ladet das PDF herunter und legt es unten bei den Unterlagen ab, dann liest Claude es aus.</p>
+    <div class="actions"><a class="btn" href="${esc(it.url)}" target="_blank" rel="noopener">Im ZVG-Portal öffnen</a></div>
+    <p class="hint">Öffnet sich dort nur die Suche, sucht nach dem Aktenzeichen.</p></section>`;
+}
+const lawHtml = (n) => `<a href="https://www.gesetze-im-internet.de/zvg/__${n}.html" target="_blank" rel="noopener">§ ${n} ZVG</a>`;
+
 /** Merkliste und Stand sind zweierlei: Auch was kontaktiert ist, bleibt gemerkt. */
 const mineHtml = (it) => `<button class="btn mark ${it.gemerkt ? "on" : ""}" id="btn-mark" aria-pressed="${!!it.gemerkt}" title="${it.gemerkt ? "Von der Merkliste nehmen" : "Auf die Merkliste setzen"}">${icon("star")}<span>${it.gemerkt ? "Auf der Merkliste" : "Merken"}</span></button>
   <div class="segments wide" id="status-row" role="group" aria-label="Euer Stand">${Object.entries(STATUS_NAMES).map(([k, l]) => `<button class="seg ${it.user_status === k ? "on" : ""}" data-status="${k}" aria-pressed="${it.user_status === k}">${l}</button>`).join("")}</div>`;
@@ -514,13 +542,13 @@ const mineHtml = (it) => `<button class="btn mark ${it.gemerkt ? "on" : ""}" id=
 function drawerHtml(it) {
   const imgs = [...new Set((it.extra?.images?.length ? it.extra.images : [it.image_url]).filter(realPhoto))];
   const history = it.price_history || [], place = [it.street, placeLine(it)].filter(Boolean).join(", ");
-  const figures = [["Wohnfläche", it.living_area && `${fmtNum(it.living_area)} m²`], ["Zimmer", it.rooms && fmtNum(it.rooms)], ["Preis je m²", it.price_per_sqm && fmtEur(it.price_per_sqm)],
+  const figures = [["Wohnfläche", it.living_area && `${fmtNum(it.living_area)} m²`], ["Wohnungen", unitsText(it).replace(/ Wohnung(en)?$/, "")], ["Zimmer", it.rooms && fmtNum(it.rooms)], ["Preis je m²", it.price_per_sqm && fmtEur(it.price_per_sqm)],
     ["Kaltmiete", it.rent_monthly && fmtEur(it.rent_monthly)], ["Hausgeld", it.hausgeld && fmtEur(it.hausgeld)], ["Baujahr", it.year_built]].filter(([, v]) => v);
   const out = it.status === "aussortiert";
   return `
   <div class="sheet-head">
     <span class="sheet-from">${esc(sourceLabel(it.source))}</span>
-    <div class="actions">${stepsHtml(it.uid)}${it.url ? `<a class="btn small" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Zum Inserat</a>` : ""}${closeButton}</div>
+    <div class="actions">${stepsHtml(it.uid)}${it.url ? `<a class="btn small" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${it.auction_at ? "ZVG-Portal" : "Zum Inserat"}</a>` : ""}${closeButton}</div>
   </div>
   <div class="sheet-body">
     <div class="sheet-top ${imgs.length ? "" : "no-photo"}">
@@ -540,11 +568,11 @@ function drawerHtml(it) {
       <div>
         ${checkPanel(it)}
         ${factsPanel(it)}
-        ${it.description ? `<section class="panel late"><h3>Beschreibung</h3><div class="desc">${descHtml(it.description)}</div>${it.detail_fetched_at ? "" : '<p class="hint">Auszug aus der Ergebnisliste. Alles steht im Inserat.</p>'}</section>` : ""}
+        ${it.description ? `<section class="panel late"><h3>Beschreibung</h3><div class="desc">${descHtml(it.description)}</div>${it.detail_fetched_at ? "" : `<p class="hint">${it.auction_at ? "Mehr nennt die Liste des ZVG-Portals nicht. Alles Weitere steht dort im Gutachten." : "Auszug aus der Ergebnisliste. Alles steht im Inserat."}</p>`}</section>` : ""}
         ${scorePanel(it)}
       </div>
       <div>
-        <section class="panel" id="inquiry" data-uid="${esc(it.uid)}"><h3>Anfrage an den Anbieter</h3></section>
+        ${it.auction_at ? auctionPanel(it) : `<section class="panel" id="inquiry" data-uid="${esc(it.uid)}"><h3>Anfrage an den Anbieter</h3></section>`}
         <section class="panel" id="finance"><h3>Finanzierung</h3></section>
         <section class="panel"><h3>Notizen</h3><textarea id="notes" aria-label="Notizen" placeholder="Rückruf, Besichtigungstermin, offene Fragen">${esc(it.notes || "")}</textarea></section>
         <section class="panel" id="drawer-docs"><h3>Unterlagen</h3></section>
@@ -558,7 +586,7 @@ function drawerHtml(it) {
 function bindDrawer(it) {
   const uid = it.uid;
   $("#drawer-close").onclick = closeDrawer;
-  drawerDocs(uid).catch(problem);
+  drawerDocs(it).catch(problem);
   $("#drawer [data-ask]").onclick = () => openChat({ about: true });
   $$("#drawer [data-turn]").forEach((b) => (b.onclick = () => { const g = $("#gallery"); g.scrollBy({ left: b.dataset.turn * g.clientWidth, behavior: "smooth" }); }));
   $$("#drawer .fold[data-fold]").forEach((f) => f.addEventListener("toggle", () => remembered.set(`immo_${f.dataset.fold}`, f.open ? "1" : "0")));
@@ -679,7 +707,7 @@ async function refreshStats() {
 }
 
 let following = false;
-/** Online: nach einer Änderung an den Einstellungen öfter nachsehen, bis der Mac sie ausgeführt hat. */
+/** Online: nach einer Änderung an Einstellungen oder eigenen Werten öfter nachsehen, bis der Mac sie ausgeführt hat. */
 async function follow() {
   if (!CLOUD || following || !macState().on) return;
   following = true;
@@ -720,7 +748,7 @@ function bindFilters() {
   });
   $("#f-group").addEventListener("click", (e) => {
     const b = e.target.closest("[data-group]");
-    if (b) { f.group = b.dataset.group; renderGroups(); reload(); }
+    if (b) { setGroup(b.dataset.group); renderGroups(); reload(); }
   });
   $("#f-toggle").addEventListener("click", (e) => e.currentTarget.setAttribute("aria-expanded", $("#f-more").classList.toggle("open")));
   $("#f-reset").addEventListener("click", () => { const { group } = f; resetFilters(); f.group = group; reload(); });
@@ -827,6 +855,8 @@ async function showLatest() {
   if (state.view === "versand" && CLOUD) await loadSend();
   if (state.view === "anfragen" && !isWriting()) await loadInquiries(false);
   if (state.view === "unterlagen" && !$("#doc-page .doc-add input:disabled")) await showDocuments();
+  // Wer auf eine neue Rechnung wartet, sieht sie von selbst, außer es tippt gerade jemand
+  if (state.open && state.item?.pending_values && !document.activeElement?.closest("#drawer input, #drawer textarea")) await openDrawer(state.open, state.trail);
 }
 
 // Am Mac: neue Antworten und Änderungen aus dem Online-Dashboard erscheinen von selbst

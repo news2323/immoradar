@@ -1,6 +1,6 @@
 // E-Mails und Unterlagen: Seiten „Anfragen“ (Entwürfe und Gesendetes) und „Unterlagen“, Dateiansicht, beides auch im Angebot.
-import { $, $$, esc, fmtEur, fmtNum, fmtDay, fmtSize, fmtWhen, ago, count, icon, chevron, isNew, setHtml, toast, randomId, wakeHelper, offState, placeOf } from "./util.js?v=05837727a1";
-import { CLOUD, api, macState, uploadFile, fileUrl } from "./cloud.js?v=05837727a1";
+import { $, $$, esc, fmtEur, fmtNum, fmtDay, fmtSize, fmtWhen, ago, count, icon, chevron, isNew, setHtml, toast, randomId, wakeHelper, offState, placeOf } from "./util.js?v=98885a948b";
+import { CLOUD, api, macState, uploadFile, fileUrl } from "./cloud.js?v=98885a948b";
 
 let app = {};           // Funktionen aus app.js: openDrawer, closeDrawer, refreshStats, setView, setSub
 const later = () => (CLOUD ? (macState().on ? "Wird in den nächsten Minuten übernommen" : "Wird übernommen, sobald der Mac wieder an ist") : "Gespeichert");
@@ -24,9 +24,12 @@ export function documentSummary(items) {
   return n.length ? `${files(n.reduce((a, b) => a + b, 0))} zu ${n.length} ${n.length === 1 ? "Objekt" : "Objekten"}.` : "Noch keine Dateien.";
 }
 
-/** Die angeforderten Unterlagen: was ist da, was fehlt noch? */
-function checklistHtml(docs) {
-  return `<div class="checks">${kinds.filter((k) => k.wanted).map((k) => {
+/** Was auf der Checkliste steht. Bei ganzen Häusern und Versteigerungen sind es andere Unterlagen als bei Wohnungen. */
+const wantedKinds = (it) => kinds.filter((k) => (it.auction_at ? k.auction : ["haus", "mehrfamilienhaus"].includes(it.property_type) ? k.house : k.wanted));
+
+/** Die wichtigen Unterlagen: was ist da, was fehlt noch? */
+function checklistHtml(it, docs) {
+  return `<div class="checks">${wantedKinds(it).map((k) => {
     const mine = docs.filter((d) => d.kind === k.key), years = [...new Set(mine.map((d) => d.year).filter(Boolean))].sort().join(", ");
     return `<span class="check-item ${mine.length ? "ok" : ""}" title="${mine.length ? "ist da" : "fehlt noch"}"><i role="img" aria-label="${mine.length ? "ist da" : "fehlt noch"}">${mine.length ? icon("check") : ""}</i><span>${esc(k.label)}${years ? ` <small>${years}</small>` : ""}</span></span>`;
   }).join("")}</div>`;
@@ -44,11 +47,11 @@ function docHtml(d) {
 }
 
 /** note: was unter einer Datei noch stehen soll */
-export function docsHtml(uid, docs, note = () => "") {
+export function docsHtml(it, docs, note = () => "") {
   const sorted = kinds.flatMap((k) => docs.filter((d) => d.kind === k.key));
-  return `<div class="docs" data-docs="${esc(uid)}">
-    ${checklistHtml(docs)}
-    ${sorted.length ? `<div class="doc-rows">${sorted.map((d) => docHtml(d) + note(d)).join("")}</div>` : '<p class="hint">Noch keine Dateien. Anhänge aus Antworten erscheinen hier von selbst.</p>'}
+  return `<div class="docs" data-docs="${esc(it.uid)}">
+    ${checklistHtml(it, docs)}
+    ${sorted.length ? `<div class="doc-rows">${sorted.map((d) => docHtml(d) + note(d)).join("")}</div>` : `<p class="hint">Noch keine Dateien. ${it.auction_at ? "Ladet hier das Gutachten aus dem ZVG-Portal hoch." : "Anhänge aus Antworten erscheinen hier von selbst."}</p>`}
     <label class="btn small doc-add"><input type="file" multiple hidden accept=".pdf,.jpg,.jpeg,.png,.heic,.tif,.tiff,.zip,.doc,.docx,.xls,.xlsx,.odt,.ods,.rtf,.txt,.csv"><span>Datei hinzufügen</span></label>
   </div>`;
 }
@@ -302,7 +305,7 @@ function detailHtml(it) {
         ${stateSelect(it)}
       </div>
     </div>
-    ${inq.tab === "docs" ? docsHtml(it.uid, it.documents) : `${askHtml(it)}${reply}<div class="mails">${(reply ? list.reverse() : list).join("")}</div>${reply ? "" : composerHtml(it)}`}`;
+    ${inq.tab === "docs" ? docsHtml(it, it.documents) : `${askHtml(it)}${reply}<div class="mails">${(reply ? list.reverse() : list).join("")}</div>${reply ? "" : composerHtml(it)}`}`;
 }
 
 // ------------------------------------------------------------------ Entwürfe
@@ -458,7 +461,7 @@ function copyText(text) {
 }
 
 // ------------------------------------------------------------------ Liste und Inhalt
-const HOW = [["Entwurf", "Für jede Wohnung, bei der die Rechnung aufgeht, und für alles auf der Merkliste liegt hier eine fertige Anfrage."],
+const HOW = [["Entwurf", "Für jedes Angebot, bei dem die Rechnung aufgeht, und für alles auf der Merkliste liegt hier eine fertige Anfrage."],
   ["Senden", "Ihr lest sie, ändert sie bei Bedarf und schickt sie selbst ab. Von allein geht nichts raus."],
   ["Antworten", "Antworten und PDFs erscheinen hier von selbst. Ihr könnt beide direkt zurückschreiben."]];
 
@@ -468,7 +471,7 @@ const shownUids = () => [...listed(), ...draftsShown()].map((x) => x.uid);
 
 function renderList() {
   const rows = listed().map(rowHtml).join("") + draftsShown().map(draftRow).join("");
-  $("#inq-list").innerHTML = rows || (inq.filter === "entwuerfe" ? '<div class="empty"><h3>Keine Entwürfe</h3>Sobald sich eine neue Wohnung rechnet oder ihr euch eine merkt, liegt ihre Anfrage hier bereit.</div>'
+  $("#inq-list").innerHTML = rows || (inq.filter === "entwuerfe" ? '<div class="empty"><h3>Keine Entwürfe</h3>Sobald sich ein neues Angebot rechnet oder ihr euch eines merkt, liegt die Anfrage dafür hier bereit.</div>'
     : inq.items.some(isSent) ? '<div class="empty"><h3>Nichts in dieser Auswahl</h3></div>' : inq.entwuerfe.length || inq.items.length ? '<div class="empty"><h3>Noch nichts gesendet</h3>Die Entwürfe schickt ihr selbst ab, wenn sie passen.</div>'
     : `<div class="how"><h2>So läuft es ab</h2><ol>${HOW.map(([title, text]) => `<li><b>${title}</b><span>${text}</span></li>`).join("")}</ol></div>`);
 }
@@ -653,7 +656,7 @@ function renderDocuments() {
   const all = lib.items.flatMap((i) => i.documents);
   remember(all);
   $("#doc-kind").innerHTML = `<option value="">Alle Arten (${all.length})</option>` + kinds.filter((k) => all.some((d) => d.kind === k.key)).map((k) => `<option value="${k.key}" ${lib.kind === k.key ? "selected" : ""}>${esc(k.label)} (${all.filter((d) => d.kind === k.key).length})</option>`).join("");
-  const words = lib.q.toLowerCase().split(/\s+/).filter(Boolean), searching = !!(lib.kind || words.length), wanted = kinds.filter((k) => k.wanted);
+  const words = lib.q.toLowerCase().split(/\s+/).filter(Boolean), searching = !!(lib.kind || words.length);
   const hit = (...v) => { const hay = v.join(" ").toLowerCase(); return words.every((w) => hay.includes(w)); };
   const items = lib.items.map((it) => {
     const docs = it.documents.filter((d) => (!lib.kind || d.kind === lib.kind) && hit(it.title, factsOf(it), d.name, kindLabel(d.kind), d.year || ""));
@@ -662,7 +665,7 @@ function renderDocuments() {
   $("#doc-bar").hidden = !all.length || !$("#doc-page").hidden;
   app.setSub("unterlagen", documentSummary(lib.items));
   $("#doc-list").innerHTML = items.map((it) => {
-    const n = useful(it.documents).length, there = wanted.filter((k) => it.documents.some((d) => d.kind === k.key)).length;
+    const n = useful(it.documents).length, wanted = wantedKinds(it), there = wanted.filter((k) => it.documents.some((d) => d.kind === k.key)).length;
     return `<div class="object" data-uid="${esc(it.uid)}"><button class="object-row" data-open-object><span class="row-main"><span class="object-title">${esc(it.title)}</span><span class="row-sub">${esc(factsOf(it))}${it.sent_at ? ` · angefragt am ${fmtDay(it.sent_at)}` : ""}</span></span>
         ${evalTag(it, n)}<span class="row-side">${n ? `${files(n)}<br><small>${there} von ${wanted.length} wichtigen da</small>` : "Noch nichts da"}</span>${chevron}</button>
       ${searching ? `<div class="doc-rows">${it.docs.map(docHtml).join("")}</div>` : ""}</div>`;
@@ -671,18 +674,18 @@ function renderDocuments() {
 }
 
 // ------------------------------------------------------------------ Unterlagen im Angebot
-export async function drawerDocs(uid) {
-  const box = $("#drawer-docs");
+export async function drawerDocs(offer) {
+  const box = $("#drawer-docs"), { uid } = offer;
   if (!box) return;
   const r = await api("/api/documents");
   kinds = r.arten;
   const it = r.items.find((x) => x.uid === uid), docs = it?.documents || [];
   remember(docs);
   const right = useful(docs).length ? `<button class="link" data-open-object>${it.auswertung?.am ? "Zur Auswertung" : "Auswerten"}</button>` : it?.sent_at ? '<button class="link" data-open-mails>E-Mails ansehen</button>' : "";
-  box.innerHTML = `<h3>Unterlagen${right}</h3>${docsHtml(uid, docs)}`;
+  box.innerHTML = `<h3>Unterlagen${right}</h3>${docsHtml(offer, docs)}`;
   if (!box.dataset.bound) {
     box.dataset.bound = "1";
-    bindDocs(box, () => { drawerDocs(uid).catch((e) => toast(e.message)); app.refreshStats(); });
+    bindDocs(box, () => { drawerDocs(offer).catch((e) => toast(e.message)); app.refreshStats(); });
     box.addEventListener("click", (e) => {
       if (e.target.closest("[data-open-mails]")) showInquiry(uid);
       if (e.target.closest("[data-open-object]")) app.showObject(uid);

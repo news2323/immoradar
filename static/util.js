@@ -73,10 +73,15 @@ export const offState = (status) => OFF[status] ?? "nicht mehr verfügbar";
 /** Manche Portale melden nur neue Angebote. Ob ein gemerktes noch online ist, weiß dann niemand sicher, nur wann es zuletzt dabei war. */
 export const lastSeen = (it) => (it.gemerkt && it.status === "active" && Date.now() - new Date(it.last_seen) > 4 * 86400e3 ? `Zuletzt gesehen am ${fmtDay(it.last_seen)}` : "");
 
+/** Zwangsversteigerung: „14. Januar 2027, 8:45 Uhr“ */
+export const auctionWhen = (it) => { const d = new Date(it.auction_at); return `${d.toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" })}, ${d.toLocaleTimeString("de-DE", { hour: "numeric", minute: "2-digit" })} Uhr`; };
+/** Wie viele Wohnungen ein ganzes Haus hat. „etwa“, wenn es nicht im Inserat steht, sondern aus der Fläche geschätzt ist. */
+export const unitsText = (it) => { const qc = it.quickcheck || {}, n = it.units || qc.units; return it.property_type === "mehrfamilienhaus" && n ? `${!it.units && qc.units_assumed ? "etwa " : ""}${count(n, "Wohnung", "Wohnungen")}` : ""; };
+
 /** Wie weit die Miete die Kosten deckt: Farbe, Prozent und ein Satz dazu. */
 export function coverOf(it, nearFrom = 0.8) {
   const qc = it.quickcheck;
-  if (!qc || qc.ratio == null) return { cls: "none", percent: null, label: "Keine Miete bekannt" };
+  if (!qc || qc.ratio == null) return { cls: "none", percent: null, label: !qc && it.need_sqm ? `Rechnet sich ab etwa ${fmtNum(it.need_sqm)} m² Wohnfläche` : "Keine Miete bekannt" };
   const percent = qc.passes ? Math.round(qc.ratio * 100) : Math.floor(qc.ratio * 100), label = `Miete deckt ${percent} % der Kosten`;
   if (qc.passes) return { cls: "pass", percent, label: qc.rent_high ? `${label}, hohe Miete` : label };
   return { cls: qc.ratio >= nearFrom ? "near" : "low", percent, label };
@@ -101,8 +106,9 @@ export function offersHead(sort) {
 export function offerHtml(it, nearFrom) {
   shownOffers.set(it.uid, it);
   const c = coverOf(it, nearFrom), qc = it.quickcheck || {}, fav = !!it.gemerkt, off = offState(it.status), out = it.status === "aussortiert";
-  const facts = [it.living_area && `${fmtNum(it.living_area)} m²`, it.rooms && `${fmtNum(it.rooms)} Zimmer`, it.rented == null ? "" : it.rented ? "vermietet" : "frei", names.sources[it.source]].filter(Boolean).join(" · ");
-  const tags = [off && ["gone", capital(off)], !off && isNew(it) && ["new", "Neu"], it.price_dropped && it.previous_price && ["good", "Preis gesenkt"], ["kontaktiert", "besichtigt"].includes(it.user_status) && ["", capital(it.user_status)], lastSeen(it) && ["", lastSeen(it)]].filter(Boolean);
+  const kind = { mehrfamilienhaus: "Mehrfamilienhaus", haus: "Haus" }[it.property_type], noArea = it.need_sqm && qc.ratio == null;       // Versteigerung ohne Wohnfläche
+  const facts = [it.living_area && `${fmtNum(it.living_area)} m²`, unitsText(it) || (it.rooms && `${fmtNum(it.rooms)} Zimmer`), it.rented == null ? "" : it.rented ? "vermietet" : "frei", names.sources[it.source]].filter(Boolean).join(" · ");
+  const tags = [off && ["gone", capital(off)], it.auction_at && ["auction", `Versteigerung ${new Date(it.auction_at).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" })}`], kind && ["", kind], !off && isNew(it) && ["new", "Neu"], it.price_dropped && it.previous_price && ["good", "Preis gesenkt"], ["kontaktiert", "besichtigt"].includes(it.user_status) && ["", capital(it.user_status)], lastSeen(it) && ["", lastSeen(it)]].filter(Boolean);
   return `<article class="offer ${off ? (out ? "" : "off") : c.cls}" data-uid="${esc(it.uid)}" tabindex="0">
     <span class="photo">${icon("home")}${realPhoto(it.image_url) ? `<img src="${esc(it.image_url)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}</span>
     <div class="offer-main">
@@ -111,8 +117,8 @@ export function offerHtml(it, nearFrom) {
       <div class="offer-facts">${out ? `<span class="why">${esc(it.out_reason)}</span>` : esc(facts)}</div>
     </div>
     <div class="offer-num price" data-label="Preis"><b>${fmtEur(it.price)}</b><small>${[it.price_per_sqm && `${fmtEur(it.price_per_sqm)}/m²`, it.price_note].filter(Boolean).map(esc).join(" · ")}</small></div>
-    <div class="offer-num rent" data-label="Kaltmiete"><b>${fmtEur(qc.rent_basis)}</b><small class="${qc.rent_high ? "why" : ""}">${rentKind(qc)}</small></div>
-    <div class="offer-num calc" data-label="Überschuss / Monat"><b>${qc.gap_month == null ? "–" : signed(qc.gap_month)}</b><small>${c.percent == null ? "nicht berechenbar" : `<span>Miete </span>deckt ${c.percent} %`}</small></div>
+    <div class="offer-num rent" data-label="Kaltmiete"><b>${fmtEur(qc.rent_basis)}</b><small class="${qc.rent_high ? "why" : ""}">${noArea ? "Fläche fehlt" : rentKind(qc)}</small></div>
+    <div class="offer-num calc" data-label="${noArea ? "Rechnung" : "Überschuss / Monat"}"><b>${noArea ? `ab ${fmtNum(it.need_sqm)} m²` : qc.gap_month == null ? "–" : signed(qc.gap_month)}</b><small>${noArea ? "geht es auf" : c.percent == null ? "nicht berechenbar" : `<span>Miete </span>deckt ${c.percent} %`}</small></div>
     <div class="offer-tools">
       <button class="icon-btn star ${fav ? "on" : ""}" data-act="fav" aria-pressed="${fav}" aria-label="Merken" title="${fav ? "Von der Merkliste nehmen" : "Merken"}">${icon("star")}</button>
       <button class="icon-btn" data-act="hide" aria-label="Verwerfen" title="Verwerfen">${icon("close")}</button>

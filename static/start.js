@@ -1,7 +1,7 @@
 // Startseite „Übersicht“: vier Zahlen, was zu erledigen ist, die besten Angebote, Stand der Anfragen, neueste Unterlagen.
-import { $, esc, count, ago, setHtml, offerHtml, offersHead, chevron } from "./util.js?v=05837727a1";
-import { api } from "./cloud.js?v=05837727a1";
-import { INQ, lastOf, inquirySummary, documentSummary, openErrors, errorPage, remember, bindDocs, docIcon, kindLabel, showInquiry, showDrafts, useKinds } from "./post.js?v=05837727a1";
+import { $, esc, count, ago, setHtml, offerHtml, offersHead, chevron, placeOf, auctionWhen } from "./util.js?v=98885a948b";
+import { api } from "./cloud.js?v=98885a948b";
+import { INQ, lastOf, inquirySummary, documentSummary, openErrors, errorPage, remember, bindDocs, docIcon, kindLabel, showInquiry, showDrafts, useKinds } from "./post.js?v=98885a948b";
 
 const NUMBERS = [["top", ""], ["near", "Knapp dran"], ["new", "Neu seit gestern"], ["dropped", "Preis gesenkt"]];
 export const countsOf = (s) => ({ top: s.top, near: s.near, new: s.new_24h, dropped: s.price_drops });
@@ -48,9 +48,11 @@ function renderTodo(rows) {
 }
 
 // ------------------------------------------------------------------ Beste Angebote
-function renderOffers(data, s) {
+function renderOffers(data, s, next) {
+  const it = next.items[0];
   setHtml($("#start-offers"), data.items.length ? `<div class="head"><h2>Beste Angebote</h2><button class="more" data-group="">Alle ${data.total.toLocaleString("de-DE")} ansehen</button></div>
-    <div class="offers">${offersHead()}${data.items.map((it) => offerHtml(it, s.near_from)).join("")}</div>` : "");
+    <div class="offers">${offersHead()}${data.items.map((x) => offerHtml(x, s.near_from)).join("")}</div>
+    ${it ? `<button class="row auctions" data-group="auction"><span class="row-main"><span class="row-title">${count(next.total, "Zwangsversteigerung", "Zwangsversteigerungen")} in eurem Gebiet</span><span class="row-sub">Die nächste am ${auctionWhen(it)} in ${esc(placeOf(it))}</span></span>${chevron}</button>` : ""}` : "");
 }
 
 // ------------------------------------------------------------------ Anfragen und Unterlagen
@@ -76,10 +78,10 @@ function renderDocs(items) {
 /** Lädt alles für die Übersicht. Rückgabe: wer gerade davor sitzt. */
 export async function loadStart(stats, status) {
   renderNumbers(stats);
-  const [offers, inq, docs] = await Promise.all([api("/api/listings?limit=6&sort=beste"), api("/api/inquiries"), api("/api/documents")]);
+  const [offers, inq, docs, next] = await Promise.all([api("/api/listings?limit=6&sort=beste"), api("/api/inquiries"), api("/api/documents"), api("/api/listings?only_auction=true&sort=termin&limit=1")]);
   useKinds(docs.arten);
   renderTodo(todoList(inq, status));
-  renderOffers(offers, stats);
+  renderOffers(offers, stats, next);
   renderInq(inq);
   renderDocs(docs.items);
   return inq.ich;

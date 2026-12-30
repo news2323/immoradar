@@ -3,7 +3,7 @@
 //   online   verschlüsselte Dateien aus dem privaten Daten-Repo auf GitHub. Entschlüsselt wird erst hier im Browser.
 // Änderungen im Online-Dashboard werden als verschlüsselte Dateien unter aktionen/ abgelegt; der Mac führt sie aus
 // (jede Minute, solange er an ist). Bis dahin zeigt das Dashboard sie schon als „ausstehend“ an.
-import { esc, randomId } from "./util.js?v=05837727a1";
+import { esc, randomId } from "./util.js?v=98885a948b";
 
 export const CLOUD = document.documentElement.hasAttribute("data-online");
 export const MAX_FILE = 60 * 1024 * 1024;
@@ -132,8 +132,8 @@ async function loadActions() {
   return changed;
 }
 
-/** Gibt es Änderungen an den Einstellungen oder einen Suchlauf, die der Mac noch nicht ausgeführt hat? */
-export const settingsPending = () => [...actions.values()].some((a) => ["bewertung", "suche", "suchlauf", "kontakt"].includes(a.art));
+/** Gibt es etwas zu rechnen oder einzustellen, was der Mac noch nicht ausgeführt hat? */
+export const settingsPending = () => [...actions.values()].some((a) => ["bewertung", "suche", "suchlauf", "kontakt", "werte"].includes(a.art));
 
 /** Liste der Gespräche mit Claude. Gibt es noch keine, fehlt die Datei. */
 const loadChats = () => load("chats.bin").catch(() => false);
@@ -176,7 +176,7 @@ function docsOf(uid) {          // Objekt in der Liste der Unterlagen, notfalls 
   let it = view.unterlagen.find((x) => x.uid === uid);
   const l = view.nachUid.get(uid);
   if (!it && l) {
-    it = { uid, title: l.title, url: l.url, price: l.price, living_area: l.living_area, municipality: l.municipality, city: l.city, source: l.source, listing_status: l.status, documents: [] };
+    it = { uid, title: l.title, url: l.url, price: l.price, living_area: l.living_area, municipality: l.municipality, city: l.city, source: l.source, property_type: l.property_type, auction_at: l.auction_at, listing_status: l.status, documents: [] };
     view.unterlagen.unshift(it);
   }
   return it;
@@ -200,7 +200,7 @@ function setMark(it, { user_status: status, gemerkt, keep }) {
   const own = (x) => x.uid === d?.uid && (d.created_by || (d.changed_by && x.user_status === "neu"));
   const wanted = all.some((x) => x.status === "active" && x.user_status !== "verworfen" && (marked || (x.user_status === "neu" && x.check_pass) || own(x)));
   if (d && !wanted) view.entwuerfe = view.entwuerfe.filter((x) => x !== d);
-  else if (!d && wanted && gemerkt && !view.anfragen.some(same)) view.entwuerfe.push({ ...factsOf(it), email: "", subject: "", body: "", pending: true });
+  else if (!d && wanted && gemerkt && !it.auction_at && !view.anfragen.some(same)) view.entwuerfe.push({ ...factsOf(it), email: "", subject: "", body: "", pending: true });
 }
 
 /** Entwurf wird zur Anfrage: Der Mac trägt sie gleich genauso ein. */
@@ -365,6 +365,7 @@ const SORTS = {
   preis_ab: (a, b) => (b.price ?? 0) - (a.price ?? 0),
   qm_preis: (a, b) => (a.price_per_sqm ?? 1e12) - (b.price_per_sqm ?? 1e12),
   rendite: (a, b) => (b.gross_yield ?? -1) - (a.gross_yield ?? -1),
+  termin: (a, b) => cmpDesc(b.auction_at || "9999", a.auction_at || "9999") || cmpDesc(a.first_seen, b.first_seen),
 };
 const alsoOn = (it) => (it.dupe_key ? view.angebote.filter((x) => x.dupe_key === it.dupe_key && x.uid !== it.uid).map((x) => ({ source: x.source, url: x.url, price: x.price })) : []);
 
@@ -373,6 +374,8 @@ const GROUPS = {        // Auswahl über der Liste, dieselben Bedingungen wie _g
   near: (it) => it.check_pass === false && it.check_ratio >= offers().stats.near_from,
   new: (it) => it.first_seen >= new Date(Date.now() - 86400e3).toISOString(),
   dropped: (it) => it.price_dropped,
+  house: (it) => it.property_type === "mehrfamilienhaus",
+  auction: (it) => !!it.auction_at,
 };
 
 function listListings(p) {
@@ -417,7 +420,7 @@ function stats() {
   const n = (group) => listListings(new URLSearchParams({ limit: 0, [`only_${group}`]: "true" })).total;      // genau so viele, wie die Liste zeigt
   return {
     ...offers().stats,
-    active: n("all"), top: n("top"), near: n("near"), new_24h: n("new"), price_drops: n("dropped"), out: n("out"),
+    active: n("all"), top: n("top"), near: n("near"), new_24h: n("new"), price_drops: n("dropped"), out: n("out"), houses: n("house"), auctions: n("auction"),
     favorites: view.angebote.filter((x) => x.gemerkt && x.user_status !== "verworfen").length,
     unseen_replies: view.anfragen.reduce((n, q) => n + unseenOf(q), 0),
     documents: view.unterlagen.reduce((n, u) => n + u.documents.filter((d) => d.kind !== "aussortiert").length, 0),

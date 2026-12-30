@@ -2,9 +2,9 @@
 //   Wem das Abo gehört: Gefragt und gerechnet wird am Mac (chat.py). Online gehen Fragen als Änderung dorthin, die
 //   Antworten holt cloud.js verschlüsselt ab.
 //   Alle anderen fragen über ihr eigenes Claude-Konto: Hier entsteht der Text dafür, sie fügen ihn dort ein (uebergabe.js).
-import { $, esc, ago, copyText, fmtNext, icon, setHtml, toast, randomId } from "./util.js?v=05837727a1";
-import { CLOUD, api, macState, person } from "./cloud.js?v=05837727a1";
-import { briefing } from "./uebergabe.js?v=05837727a1";
+import { $, esc, ago, copyText, fmtNext, icon, setHtml, toast, randomId } from "./util.js?v=98885a948b";
+import { CLOUD, api, macState, person } from "./cloud.js?v=98885a948b";
+import { briefing } from "./uebergabe.js?v=98885a948b";
 
 const TAB = randomId();             // Claude öffnet Seiten nur in dem Tab, in dem gefragt wurde
 const store = { get: (k) => { try { return sessionStorage.getItem(k); } catch (_) { return null; } }, set: (k, v) => { try { sessionStorage.setItem(k, v); } catch (_) { /* egal */ } } };
@@ -116,12 +116,13 @@ function talkHtml() {
   return html;
 }
 
-const IDEAS = { angebot: ["Rechnet sich diese Wohnung?", "Was müsste sie kosten, damit es aufgeht?", "Was sollte ich den Anbieter fragen?"],
+const IDEAS = { angebot: ["Rechnet sich dieses Angebot?", "Was dürfte es kosten, damit es aufgeht?", "Was sollte ich den Anbieter fragen?"],
+  versteigerung: ["Worauf muss ich bei dieser Versteigerung achten?", "Ab welcher Wohnfläche geht die Rechnung auf?", "Bis zu welchem Gebot rechnet es sich?"],
   unterlagen: ["Was steht Wichtiges in den Unterlagen?", "Welche Unterlagen fehlen noch?", "Kommt eine Sonderumlage auf uns zu?"],
   antwort: ["Schreib eine Antwort als Entwurf", "Was schreibt der Anbieter?", "Welche Unterlagen fehlen noch?"],
-  entwurf: ["Mach die Anfrage kürzer", "Frag auch nach der letzten Mieterhöhung", "Rechnet sich diese Wohnung?"],
-  sonst: ["Welche Wohnungen sind am nächsten dran?", "Was steht gerade an?"] };
-const LAST = { hier: "Zeig mir Wohnungen in Augsburg bis 250.000 €", dort: "Vergleich die Wohnungen auf der Merkliste" };
+  entwurf: ["Mach die Anfrage kürzer", "Frag auch nach der letzten Mieterhöhung", "Rechnet sich dieses Angebot?"],
+  sonst: ["Welche Angebote sind am nächsten dran?", "Was steht gerade an?"] };
+const LAST = { hier: "Zeig mir Wohnungen in Augsburg bis 250.000 €", dort: "Vergleich die Angebote auf der Merkliste" };
 
 const ideasHtml = (place) => `<div class="chat-ideas">${(place.uid && talk.about ? IDEAS[place.about] : [...IDEAS.sonst, direct() ? LAST.hier : LAST.dort]).map((x) => `<button class="btn" data-idea>${x}</button>`).join("")}</div>`;
 

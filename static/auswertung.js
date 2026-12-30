@@ -1,8 +1,8 @@
 // Unterlagen → ein Angebot: Auswertung durch Claude und alle Dateien auf einer eigenen Seite. Gelesen wird am Mac
 // (auswertung.py), hier steht das Ergebnis. Jede Fundstelle öffnet die Datei auf der richtigen Seite.
-import { $, esc, fmtEur, fmtWhen, copyText, count, icon, setHtml, toast, coverOf } from "./util.js?v=05837727a1";
-import { CLOUD, api, macState, person, refresh } from "./cloud.js?v=05837727a1";
-import { bindDocs, docsHtml, factsOf, openDoc, remember, showInquiry, prepareReply, canReply, knowInquiries } from "./post.js?v=05837727a1";
+import { $, esc, fmtEur, fmtNum, fmtWhen, copyText, count, icon, setHtml, toast, coverOf } from "./util.js?v=98885a948b";
+import { CLOUD, api, macState, person, refresh } from "./cloud.js?v=98885a948b";
+import { bindDocs, docsHtml, factsOf, openDoc, remember, showInquiry, prepareReply, canReply, knowInquiries } from "./post.js?v=98885a948b";
 
 let app = {};
 const page = { uid: null, it: null, data: null, timer: null };
@@ -30,7 +30,7 @@ const pointHtml = (p, sources) => `<li><span class="dot ${WEIGHT[p.gewicht][0]}"
 function calcHtml(c) {
   if (!c || c.nachher.ratio == null) return "";
   const cover = (x) => coverOf({ quickcheck: x }).percent, before = c.vorher.ratio == null ? "" : ` statt ${cover(c.vorher)} %`;
-  const names = { rent_monthly: ["Kaltmiete", fmtEur], hausgeld: ["Hausgeld", fmtEur], year_built: ["Baujahr", String], rented: ["", (v) => (v ? "vermietet" : "frei")] };
+  const names = { rent_monthly: ["Kaltmiete", fmtEur], hausgeld: ["Hausgeld", fmtEur], year_built: ["Baujahr", String], living_area: ["Wohnfläche", (v) => `${fmtNum(v)} m²`], units: ["Wohnungen", String], rented: ["", (v) => (v ? "vermietet" : "frei")] };
   const values = Object.entries(c.werte).map(([k, v]) => `${names[k][0]} ${names[k][1](v)}`.trim()).join(", ");
   return `<div class="hint-box calc-box"><p><b>${esc(values)}</b> laut Unterlagen. Damit deckt die Miete <b>${cover(c.nachher)} %</b> der Kosten${before}, im Monat ${c.nachher.gap_month < 0 ? "fehlen" : "bleiben"} ${fmtEur(Math.abs(c.nachher.gap_month))}.</p>
     <button class="btn small" data-act="werte">In die Rechnung übernehmen</button></div>`;
@@ -91,7 +91,7 @@ function render() {
     <p class="row-sub wrap">${esc(factsOf(it))} · <button class="link" data-act="objekt">Zum Objekt</button>${it.sent_at ? ' · <button class="link" data-act="mails">E-Mails</button>' : ""}${it.url ? ` · <a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">Zum Inserat</a>` : ""}</p>`);
   setHtml($("#dossier-eval"), page.data ? evalHtml() : '<p class="status busy">Wird geladen …</p>');
   const open = new Set([...box.querySelectorAll(".doc-note[open]")].map((x) => x.previousElementSibling?.dataset.doc));
-  if (setHtml($("#dossier-docs"), `<div class="head"><h2>Dateien</h2></div>${docsHtml(page.uid, it.documents, noteHtml)}`)) box.querySelectorAll(".doc-note").forEach((x) => { if (open.has(x.previousElementSibling?.dataset.doc)) x.open = true; });
+  if (setHtml($("#dossier-docs"), `<div class="head"><h2>Dateien</h2></div>${docsHtml(it, it.documents, noteHtml)}`)) box.querySelectorAll(".doc-note").forEach((x) => { if (open.has(x.previousElementSibling?.dataset.doc)) x.open = true; });
 }
 
 async function load(items = null) {
